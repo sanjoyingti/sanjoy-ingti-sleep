@@ -166,6 +166,17 @@ class StepsTest {
     }
 
     @Test
+    fun `calls ring again as soon as the SIM is on, even with the divert into it`() {
+        val state = State(diverts = setOf(1))
+        assertFalse(Steps.ringsAlready(Steps.comingBack(plan, listOf(jio(false), airtel(true)), state)))
+        assertTrue(Steps.ringsAlready(Steps.comingBack(plan, listOf(jio(true), airtel(true)), state)))
+        val outside = OffPlan(offSlot = null, target = "9876543210")
+        assertFalse(Steps.ringsAlready(Steps.comingBack(outside, listOf(jio(true), airtel(true)), state)))
+        // Without access to the SIMs nothing is known, so nothing is claimed.
+        assertFalse(Steps.ringsAlready(Steps.comingBack(plan, emptyList(), state)))
+    }
+
+    @Test
     fun `a code that went out on the wrong SIM is noticed`() {
         val sent = State(diverts = setOf(1))
         val jioDiverted = jio(true).copy(diverted = true)

@@ -57,9 +57,8 @@ class PreviewActivity : ComponentActivity() {
         mode = CallMode.SWITCHED_OFF,
         plan = plan,
         comingBack = true,
-        callsNow = CallsNow.NOT_BACK,
         steps = Steps.comingBack(plan, listOf(jio, airtel(true)), state),
-    )
+    ).let { ui -> if (Steps.ringsAlready(ui.steps)) ui else ui.copy(callsNow = CallsNow.NOT_BACK) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

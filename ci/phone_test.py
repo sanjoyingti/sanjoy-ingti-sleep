@@ -278,7 +278,7 @@ def install(apk):
 
 # --- phone calls ------------------------------------------------------------------------------
 
-CALLER, FRIEND = "5551234567", "5557654321"
+CALLER, FRIEND = "5551234567", "5553331212"  # 5557654321 is the emulator's own voicemail number.
 
 
 def ring(number, seconds=8):
@@ -575,7 +575,10 @@ def press_call(code):
     check(f"the Phone app opens with {code} typed in", typed, screen_text()[:300])
     if typed is None:
         return
-    tap(text="^Call$|^dial$", scroll=False)
+    # Suggested contacts have a call button of their own; the green one is the lowest on the screen.
+    buttons = [n for n in nodes() if re.search("^(Call|dial)$", n.get("text") or n.get("content-desc") or "")]
+    x, y = centre(max(buttons, key=lambda n: centre(n)[1]))
+    sh(f"input tap {x} {y}")
     pause(6)
     shot(f"18_answer_{'on' if code.startswith('**') else 'off'}")
     print("  the phone answers:", screen_text()[:300], flush=True)

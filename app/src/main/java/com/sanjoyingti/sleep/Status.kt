@@ -56,7 +56,7 @@ object Status {
             }
         }
         val notification = if (text == null) {
-            base(context, "Phone calls are not back yet", "Open the app to finish turning them on.")
+            base(context, "Phone calls are not fully back yet", "Open the app to finish.")
                 .setOngoing(true)
         } else {
             base(context, "Phone calls are stopped", text)

@@ -107,6 +107,14 @@ object Steps {
     }
 
     /**
+     * Whether calls ring on this phone although some steps are left: the SIM is on, and the only
+     * thing not undone yet is a divert into that same SIM.
+     */
+    fun ringsAlready(comingBack: List<Step>): Boolean =
+        comingBack.isNotEmpty() &&
+            comingBack.filterNot { it.done }.all { it is Step.RemoveDivert && it.into != null }
+
+    /**
      * The SIM that should be off is passing its calls on. That happens when the phone dialled the
      * code with the wrong SIM.
      */

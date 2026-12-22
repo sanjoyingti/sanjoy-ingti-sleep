@@ -293,7 +293,11 @@ private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
 @Composable
 private fun StepList(ui: HomeUi, actions: HomeActions) {
     if (ui.comingBack) {
-        Quiet("Do these to get your calls back.", Modifier.padding(top = 2.dp))
+        Quiet(
+            if (ui.callsNow == CallsNow.NOT_BACK) "Do these to get your calls back."
+            else "Your calls ring again. One thing is left:",
+            Modifier.padding(top = 2.dp),
+        )
     }
     if (ui.wrongSim != null) {
         Warning(

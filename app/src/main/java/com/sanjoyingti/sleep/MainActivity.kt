@@ -249,7 +249,7 @@ class MainActivity : ComponentActivity(), HomeActions {
             state.callsStopped && isCallerIdApp && seesContacts -> CallsNow.STOPPED
             state.callsStopped && isCallerIdApp -> CallsNow.CONTACTS_RING
             state.callsStopped -> CallsNow.RINGING
-            comingBack -> CallsNow.NOT_BACK
+            comingBack && !Steps.ringsAlready(steps) -> CallsNow.NOT_BACK
             else -> CallsNow.RINGING
         }
         return HomeUi(
