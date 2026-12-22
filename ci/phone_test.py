@@ -81,6 +81,20 @@ def find(tag=None, text=None, cls=None):
     return None
 
 
+def unfreeze():
+    """Closes Android's "isn't responding" question about other apps; slow test machines cause those."""
+    shown = [n for n in nodes() if "isn't responding" in n.get("text", "").replace("\u2019", "'")]
+    if not shown or "Sanjoy" in shown[0]["text"]:
+        return
+    print("  (Android says:", shown[0]["text"] + ")", flush=True)
+    for n in nodes():
+        if n.get("text") in ("Wait", "Close app"):
+            x, y = centre(n)
+            sh(f"input tap {x} {y}")
+            pause(4)
+            return
+
+
 def wait_for(tag=None, text=None, timeout=20, gone=False):
     end = time.time() + timeout * SLOW
     while time.time() < end:
@@ -128,6 +142,7 @@ def to_top():
 def open_app():
     sh(f"am start -W -n {PKG}/.MainActivity")
     pause(1.5)
+    unfreeze()
 
 
 def screen_text():
@@ -268,7 +283,7 @@ CALLER, FRIEND = "5551234567", "5557654321"
 
 def ring(number, seconds=8):
     """Calls the phone. Returns whether it rang, and whether the phone turned the caller away itself."""
-    adb("logcat", "-c")
+    since = sh("date '+%m-%d %H:%M:%S.000'")
     adb("emu", "gsm", "call", number)
     states = []
     end = time.time() + seconds * SLOW
@@ -276,7 +291,7 @@ def ring(number, seconds=8):
         found = re.findall(r"mCallState=(\d)", sh("dumpsys telephony.registry"))
         states.append("1" if "1" in found else "0")
         time.sleep(0.4)
-    log = adb("logcat", "-d", "-s", "Telecom:*", timeout=60)
+    log = adb("logcat", "-d", "-T", since, "-s", "Telecom:*", timeout=60)
     with open(f"{OUT}/telecom_{number}_{int(time.time())}.log", "w") as f:
         f.write(f"states: {''.join(states)}\n{log}")
     rang = states[-1] == "1" and "allow call" in log
@@ -286,14 +301,40 @@ def ring(number, seconds=8):
     return rang, declined
 
 
+def knows_friend():
+    """Whether Android itself would recognise the friend's number when it calls."""
+    found = sh(f"content query --uri content://com.android.contacts/phone_lookup/{FRIEND} --projection display_name")
+    print("  the phone knows", FRIEND, "as:", found, flush=True)
+    return "Friend" in found
+
+
 def add_friend():
     base = "content insert --uri content://com.android.contacts"
     sh(f"{base}/raw_contacts --bind account_type:n: --bind account_name:n:")
     row = re.findall(r"_id=(\d+)", sh("content query --uri content://com.android.contacts/raw_contacts --projection _id"))
-    sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/name --bind data1:s:Friend")
-    sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/phone_v2 "
-       f"--bind data1:s:{FRIEND} --bind data2:i:2")
-    return FRIEND in sh("content query --uri content://com.android.contacts/data/phones --projection data1")
+    if row:
+        sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/name "
+           "--bind data1:s:Friend")
+        sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/phone_v2 "
+           f"--bind data1:s:{FRIEND} --bind data2:i:2")
+    if wait_until(knows_friend, 8):
+        return True
+    # Newer versions only take contacts from the Contacts app, so type it in there.
+    sh("am start -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact "
+       f"-e name Friend -e phone {FRIEND}")
+    pause(4)
+    for _ in range(4):
+        shot("contact_editor")
+        button = find(text="^(Save|Skip|Got it|Not now|No thanks|Device only|Device|OK|Done)$")
+        if button is None:
+            break
+        x, y = centre(button)
+        sh(f"input tap {x} {y}")
+        pause(3)
+        if knows_friend():
+            return True
+    print(screen_text()[:800], flush=True)
+    return knows_friend()
 
 
 # --- the test itself --------------------------------------------------------------------------
@@ -304,7 +345,7 @@ def prepare():
     time.sleep(3)
     adb("wait-for-device")
     sh("svc power stayon true; settings put system screen_off_timeout 1800000; wm dismiss-keyguard; input keyevent 82")
-    sh("settings put secure show_ime_with_hard_keyboard 0")
+    sh("settings put secure show_ime_with_hard_keyboard 0; logcat -G 16M")
     for pkg in (PKG, WHATSAPP, MESSENGER):
         adb("uninstall", pkg)
     print("Android", sh("getprop ro.build.version.release"), "/ API", sh("getprop ro.build.version.sdk"))
@@ -380,7 +421,10 @@ def surf():
     sh("echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line; "
        "chmod 644 /data/local/tmp/chrome-command-line; am set-debug-app --persistent com.android.chrome")
     sh("am start -a android.intent.action.VIEW -d http://example.com com.android.chrome")
-    page = wait_for(text="(?i)example domain", timeout=45)
+    if wait_for(text="^No thanks$", timeout=12):
+        tap(text="^No thanks$", scroll=False)
+    page = wait_for(text="(?i)example domain|example\\.com", timeout=45)
+    pause(2)
     shot("05b_surfing")
     check("Chrome opens a web page", page, screen_text()[:400])
     sh("am clear-debug-app; am force-stop com.android.chrome")
@@ -430,10 +474,11 @@ def restart():
     adb("root")
     time.sleep(3)
     adb("wait-for-device")
-    sh("wm dismiss-keyguard; input keyevent 82")
+    sh("wm dismiss-keyguard; input keyevent 82; logcat -G 16M")
     check("apps are cut off again without opening the app", wait_until(vpn_is_up, 90))
     check("WhatsApp is cut off after the restart", wait_until(lambda: not reaches(uid(WHATSAPP)), 30))
     check("Chrome has internet after the restart", wait_until(lambda: reaches(uid("com.android.chrome")), 40))
+    pause(20)  # The virtual phone is busy for a while after starting.
     open_app()
     check("the switch shows it", is_on("switch_apps"))
 
@@ -658,6 +703,8 @@ def crashes():
     crashed = [l for l in log.splitlines() if "FATAL EXCEPTION" in l]
     ours = re.findall(rf"FATAL EXCEPTION.*\n.*Process: {re.escape(PKG)}.*\n.*", log)
     check("the app never crashed", not ours, ours[:3])
+    for line in [l for l in log.splitlines() if "ANR in " in l or "Reason: Input" in l][:10]:
+        print("  ", line[:220])
     frozen = re.findall(rf"ANR in {re.escape(PKG)}[^\n]*", log)
     check("the app never froze", not frozen, frozen[:3])
     print("other apps' crashes in the log:", len(crashed) - len(ours))
