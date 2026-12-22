@@ -9,6 +9,10 @@ An Android app for being left alone while you surf on Wi-Fi. It has two switches
 
 Needs Android 12 or newer. No root and no computer.
 
+**Download:** [the app](https://github.com/sanjoyingti/sanjoy-ingti-sleep/raw/downloads/Sanjoy-ingti-sleep.apk)
+and [its source code](https://github.com/sanjoyingti/sanjoy-ingti-sleep/raw/downloads/Sanjoy-ingti-sleep-source.zip),
+kept in the `downloads` branch.
+
 ## How it works
 
 **Cut off apps** uses Android's VPN switch, the only way a normal app can stop others from using the
