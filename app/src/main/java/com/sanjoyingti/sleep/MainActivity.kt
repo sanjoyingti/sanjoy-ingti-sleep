@@ -9,6 +9,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -17,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +68,8 @@ private enum class Screen { HOME, APPS, OFF_SETUP }
 /** Shown before Android asks something, so the question makes sense when it comes. */
 private enum class Explain { VPN, BUSY }
 
+private class Installed(val apps: List<InstalledApp>, val defaultAllowed: Set<String>)
+
 class MainActivity : ComponentActivity(), HomeActions {
 
     private val lineMonitor by lazy { LineMonitor(this) }
@@ -83,8 +87,8 @@ class MainActivity : ComponentActivity(), HomeActions {
     /** The setup page was opened by the switch, so saving it also switches calls off. */
     private var startAfterSetup = false
 
-    /** Whether Android wanted an explanation the last time a permission was requested. */
-    private var refusedBefore = false
+    /** When a permission was last requested. */
+    private var askedAt = 0L
 
     /** Goes up each time the app comes to the front, to read the installed apps again. */
     private var visits by mutableIntStateOf(0)
@@ -99,20 +103,20 @@ class MainActivity : ComponentActivity(), HomeActions {
             !isCallerIdApp -> problem =
                 "Calls can only be declined while this app is the caller ID and spam app."
             seesContacts -> stopCalls(CallMode.BUSY)
-            else -> request(askContacts, Manifest.permission.READ_CONTACTS)
+            else -> allowContacts()
         }
     }
 
     private val askContacts = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         readAccess()
-        if (!seesContacts && wasNotAsked(Manifest.permission.READ_CONTACTS)) openAppSettings()
+        if (!seesContacts && refusedByItself()) openAppSettings()
         stopCalls(CallMode.BUSY)
     }
 
     private val askPhone = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         readAccess()
         lineMonitor.start()
-        if (!seesPhone && wasNotAsked(Manifest.permission.READ_PHONE_STATE)) openAppSettings()
+        if (!seesPhone && refusedByItself()) openAppSettings()
     }
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -178,13 +182,12 @@ class MainActivity : ComponentActivity(), HomeActions {
         val wallUp by CutoffService.isUp.collectAsStateWithLifecycle()
         val lines by lineMonitor.lines.collectAsStateWithLifecycle()
 
-        val apps by produceState<List<InstalledApp>?>(null, visits) {
-            value = withContext(Dispatchers.IO) { catalog.launchable() }
+        // Read together, so the list can never be changed before the browsers in it are known.
+        val installed by produceState<Installed?>(null, visits) {
+            value = withContext(Dispatchers.IO) { Installed(catalog.launchable(), catalog.defaultAllowed()) }
         }
-        val defaults by produceState<Set<String>>(emptySet(), visits) {
-            value = withContext(Dispatchers.IO) { catalog.defaultAllowed() }
-        }
-        val allowed = state.allowed ?: defaults
+        val apps = installed?.apps
+        val allowed = state.allowed ?: installed?.defaultAllowed.orEmpty()
         val summary by produceState<AppSummary?>(null, apps, allowed) {
             val known = apps ?: return@produceState
             value = withContext(Dispatchers.IO) { summarise(known, allowed) }
@@ -194,7 +197,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         LaunchedEffect(ui.comingBack, ui.steps) { settle(ui) }
 
         SleepTheme(ui.quietness()) {
-            androidx.compose.foundation.layout.Box(Modifier.semantics { testTagsAsResourceId = true }) {
+            Box(Modifier.semantics { testTagsAsResourceId = true }) {
                 when (screen) {
                     Screen.HOME -> HomeScreen(ui, this@MainActivity)
                     Screen.APPS -> AppsScreen(
@@ -333,7 +336,8 @@ class MainActivity : ComponentActivity(), HomeActions {
                 startAfterSetup = true
                 screen = Screen.OFF_SETUP
             }
-            mode == CallMode.BUSY && !(isCallerIdApp && seesContacts) -> explain = Explain.BUSY
+            // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
+            mode == CallMode.BUSY && !isCallerIdApp -> explain = Explain.BUSY
             else -> stopCalls(mode)
         }
     }
@@ -450,16 +454,15 @@ class MainActivity : ComponentActivity(), HomeActions {
     }
 
     private fun request(launcher: ActivityResultLauncher<Array<String>>, vararg permissions: String) {
-        refusedBefore = shouldShowRequestPermissionRationale(permissions.first())
+        askedAt = SystemClock.elapsedRealtime()
         launcher.launch(arrayOf(*permissions))
     }
 
     /**
-     * After two refusals Android stops showing the question and refuses by itself. The only way
-     * left is the app's settings page.
+     * After two refusals Android stops showing the question and answers no by itself, faster than
+     * anyone could tap. The only way left is the app's settings page.
      */
-    private fun wasNotAsked(permission: String): Boolean =
-        !refusedBefore && !shouldShowRequestPermissionRationale(permission)
+    private fun refusedByItself(): Boolean = SystemClock.elapsedRealtime() - askedAt < 500
 
     private fun openAppSettings() {
         startActivity(
@@ -493,7 +496,7 @@ class MainActivity : ComponentActivity(), HomeActions {
                     onClick = {
                         val asked = explain
                         explain = null
-                        if (asked == Explain.VPN) requestVpn() else requestBusy()
+                        if (asked == Explain.VPN) requestVpn() else becomeCallerIdApp()
                     },
                     modifier = Modifier.testTag("explain_continue"),
                 ) { Text("Continue", style = Type.strong) }
@@ -510,13 +513,5 @@ class MainActivity : ComponentActivity(), HomeActions {
     private fun requestVpn() {
         val question = VpnService.prepare(this)
         if (question == null) cutApps() else askVpn.launch(question)
-    }
-
-    private fun requestBusy() {
-        when {
-            !isCallerIdApp -> becomeCallerIdApp()
-            !seesContacts -> request(askContacts, Manifest.permission.READ_CONTACTS)
-            else -> stopCalls(CallMode.BUSY)
-        }
     }
 }

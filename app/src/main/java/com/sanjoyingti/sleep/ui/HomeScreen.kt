@@ -65,7 +65,7 @@ data class HomeUi(
     val isCallerIdApp: Boolean,
     /** The divert was left on, so calls to one SIM always go to the other. */
     val keepsDivert: Boolean,
-    /** The code went out on this SIM instead of the other one. */
+    /** The code probably went out on this SIM instead of the other one. */
     val wrongSim: String?,
     val problem: String?,
 )
@@ -301,8 +301,8 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     }
     if (ui.wrongSim != null) {
         Warning(
-            "The code went out on ${ui.wrongSim}. Dial ##21# with the ${ui.wrongSim} SIM to undo that, " +
-                "then dial the code below with the other SIM.",
+            "${ui.wrongSim} is passing its calls on too, so the code probably went out on the wrong SIM. " +
+                "Dial ##21# with the ${ui.wrongSim} SIM to undo that, then dial the code below with the other SIM.",
         )
     }
     ui.steps.forEachIndexed { index, step ->

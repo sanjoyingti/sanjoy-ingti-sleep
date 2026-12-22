@@ -46,29 +46,28 @@ object Status {
     /** Shows, updates or removes the reminder about phone calls. */
     fun refreshCalls(context: Context) {
         val state = context.store.now
-        val text = when {
-            state.callsStopped && state.callMode == CallMode.BUSY -> "Callers hear that you're busy."
-            state.callsStopped -> "Callers hear that your phone is switched off."
-            state.engaged -> null
+        val notification = when {
+            state.callsStopped && state.callMode == CallMode.BUSY ->
+                base(context, "Phone calls are stopped", "Callers hear that you're busy.").apply {
+                    // "Switched off" has steps on the screen to undo, so only "Busy" gets a button here.
+                    if (!state.engaged) {
+                        addAction(action(context, "Let calls in", NotificationActions.CALLS_ON))
+                    }
+                }
+
+            // Whether the steps are done is only known while the app is open, so this does not claim it.
+            state.callsStopped ->
+                base(context, "Stop phone calls is on", "Callers hear \"switched off\" once its steps are done.")
+
+            state.engaged ->
+                base(context, "Phone calls are not fully back yet", "Open the app to finish.")
+
             else -> {
                 manager(context).cancel(CALLS_ID)
                 return
             }
         }
-        val notification = if (text == null) {
-            base(context, "Phone calls are not fully back yet", "Open the app to finish.")
-                .setOngoing(true)
-        } else {
-            base(context, "Phone calls are stopped", text)
-                .setOngoing(true)
-                .apply {
-                    // "Switched off" needs a step on the screen to undo, so it has no button here.
-                    if (state.callMode == CallMode.BUSY && !state.engaged) {
-                        addAction(action(context, "Let calls in", NotificationActions.CALLS_ON))
-                    }
-                }
-        }
-        post(context, CALLS_ID, notification.build())
+        post(context, CALLS_ID, notification.setOngoing(true).build())
     }
 
     /** Tells the user about something that changed while the app was not open. */
