@@ -1,0 +1,58 @@
+package com.sanjoyingti.sleep
+
+import com.sanjoyingti.sleep.ui.AppSummary
+import com.sanjoyingti.sleep.ui.CallsNow
+import com.sanjoyingti.sleep.ui.HomeUi
+import com.sanjoyingti.sleep.ui.Quietness
+import com.sanjoyingti.sleep.ui.quietness
+import com.sanjoyingti.sleep.ui.summary
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** The top of the screen must never claim more than is true. */
+class SummaryTest {
+
+    private fun ui(apps: Boolean, switch: Boolean, now: CallsNow) = HomeUi(
+        appsOn = apps,
+        appsSettled = apps,
+        apps = AppSummary(listOf("Chrome"), listOf("WhatsApp"), 12),
+        secondProfile = false,
+        callsOn = switch,
+        mode = CallMode.BUSY,
+        lineNames = emptyMap(),
+        callsNow = now,
+        plan = null,
+        steps = emptyList(),
+        comingBack = false,
+        needsPhoneAccess = false,
+        seesContacts = true,
+        isCallerIdApp = true,
+        problem = null,
+    )
+
+    @Test
+    fun `nobody can call only when both really work`() {
+        val claims = "Nobody can call you"
+        for (apps in listOf(true, false)) for (switch in listOf(true, false)) for (now in CallsNow.entries) {
+            val ui = ui(apps, switch, now)
+            val both = apps && now == CallsNow.STOPPED
+            assertEquals("$apps $switch $now", both, ui.summary().first == claims)
+            assertEquals("$apps $switch $now", both, ui.quietness() == Quietness.FULLY)
+        }
+    }
+
+    @Test
+    fun `everyone can reach you only when nothing is switched on`() {
+        for (apps in listOf(true, false)) for (switch in listOf(true, false)) for (now in CallsNow.entries) {
+            val normal = !apps && !switch && now == CallsNow.RINGING
+            assertEquals("$apps $switch $now", normal, ui(apps, switch, now).summary().first == "Everyone can reach you")
+        }
+    }
+
+    @Test
+    fun `an unfinished wall does not count as cut off`() {
+        val ui = ui(apps = true, switch = false, now = CallsNow.RINGING).copy(appsSettled = false)
+        assertEquals(Quietness.NONE, ui.quietness())
+        assertEquals("Everyone can reach you", ui.summary().first)
+    }
+}
