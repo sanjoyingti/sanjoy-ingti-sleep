@@ -59,7 +59,7 @@ class SimSwitcher(private val context: Context) : SimPhone {
             ?: return Trouble(null, Why.NO_SERVICE, "")
 
         val slots = if (on) context.store.now.simsOff else rememberWhatIsOn()
-        if (slots.all { isOn(it) == on }) return null
+        if (slots.isEmpty()) return null
 
         withContext(Dispatchers.Main) { openPage() }
         val presser = SimPresser(this)
@@ -85,6 +85,10 @@ class SimSwitcher(private val context: Context) : SimPhone {
     override suspend fun pause(millis: Long) = delay(millis)
 
     override fun isOn(slot: Int): Boolean? = sims.slotsOn()?.contains(slot)
+
+    override fun pageSays(slot: Int, on: Boolean) = context.store.update {
+        copy(offByPage = if (on) offByPage - slot else offByPage + slot)
+    }
 
     override fun page(): SimPage? = SimSwitchService.connected.value?.page()
 

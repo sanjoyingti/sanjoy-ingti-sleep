@@ -3,6 +3,7 @@ package com.samsung.android.app.telephonyui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -12,8 +13,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * Behaves like the SIM manager of a Galaxy S25 Ultra: the same rows, names and questions. It only
- * writes to the log what it was told to do; the test then switches the virtual phone's SIM.
+ * Behaves like the SIM manager of a Galaxy S25 Ultra: the same rows, names and questions. It writes to
+ * the log what it was told to do, and "WRONG" for everything the app has no business to press.
  */
 public class SimPageActivity extends Activity {
 
@@ -71,6 +72,8 @@ public class SimPageActivity extends Activity {
 
     private void change(int slot, String todo) {
         Log.i("SimPage", "SIM " + (slot + 1) + " " + todo);
+        // With this setting the SIM never changes, to see what the app does then.
+        if (Settings.Global.getInt(getContentResolver(), "sim_page_stubborn", 0) == 1) return;
         for (Switch s : switches) s.setEnabled(false);
         switches[slot].postDelayed(() -> {
             ON[slot] = !ON[slot];

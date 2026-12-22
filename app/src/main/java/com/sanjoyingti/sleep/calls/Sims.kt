@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import com.sanjoyingti.sleep.store
 
 /** What Android tells about the SIMs. A SIM that is switched off is not listed at all. */
 class Sims(private val context: Context) {
@@ -17,13 +18,16 @@ class Sims(private val context: Context) {
     val hasAccess: Boolean
         get() = context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    /** The SIMs that are on, or null when the app may not look. */
+    /** The SIMs on Android's own list, or null when the app may not look. */
     @SuppressLint("MissingPermission")
-    fun active(): List<SubscriptionInfo>? {
+    fun listed(): List<SubscriptionInfo>? {
         if (!hasAccess) return null
         return runCatching { subscriptions?.activeSubscriptionInfoList }.getOrNull().orEmpty()
             .filter { telephony?.getSimState(it.simSlotIndex) == TelephonyManager.SIM_STATE_READY }
     }
+
+    /** The SIMs that are on, or null when the app may not look. */
+    fun active(): List<SubscriptionInfo>? = listed()?.filterNot { it.simSlotIndex in context.store.now.offByPage }
 
     fun slotsOn(): Set<Int>? = active()?.map { it.simSlotIndex }?.toSet()
 

@@ -5,8 +5,11 @@ interface SimPhone {
     fun now(): Long
     suspend fun pause(millis: Long)
 
-    /** Whether Android says this SIM is on. Null when the app may not look. */
+    /** Whether this SIM is on as far as Android and [pageSays] tell. Null when the app may not look. */
     fun isOn(slot: Int): Boolean?
+
+    /** The switch on the SIM page stands like this, although Android's own list of SIMs may differ. */
+    fun pageSays(slot: Int, on: Boolean)
 
     /** What the SIM page shows, or null while it is not on the screen. */
     fun page(): SimPage?
@@ -38,45 +41,52 @@ class SimPresser(private val phone: SimPhone) {
 
     /**
      * @param names slot to name of every SIM the phone has.
-     * @return null once Android says that the SIM is as wanted.
+     * @return null once the SIM is as wanted.
      */
     suspend fun press(slot: Int, on: Boolean, names: Map<Int, String>): Trouble? {
         val start = phone.now()
         var pressedAt = start
         var presses = 0
         var answers = 0
+        var rightSince: Long? = null
         var foundSwitch = false
         var last = ""
 
         while (true) {
-            if (phone.isOn(slot) == on) return null
+            // Going off, Android's word is enough. Coming back, the switch is looked at as well: a SIM
+            // that is off by mistake is worse than one look too many.
+            if (!on && phone.isOn(slot) == false) return null
 
             val now = phone.now()
             val page = phone.page()
-            if (page != null) {
-                last = page.describe()
-                val yes = page.yesButton
-                val switch = page.switchOf(slot, names)
-                if (switch != null) foundSwitch = true
-                val since = now - pressedAt
-                when {
-                    // Asked before this SIM was touched, so it is about something else. Never agree to that.
-                    yes != null && presses == 0 -> if (since > CLOSE_AFTER) {
-                        phone.goBack()
-                        pressedAt = now
-                    }
+            val yes = page?.yesButton
+            val switch = page?.switchOf(slot, names)
+            if (page != null) last = page.describe()
+            if (switch != null) foundSwitch = true
 
-                    yes != null -> if (since > ANSWER_AFTER) {
-                        yes.press.now(asFinger = answers++ % 2 == 1)
-                        pressedAt = now
-                    }
+            val right = switch != null && switch.enabled && switch.checked == on && yes == null
+            rightSince = if (right) rightSince ?: now else null
+            if (on && right && phone.isOn(slot) == true) return null
+            if (rightSince != null && now - rightSince > PAGE_IS_SURE_AFTER) phone.pageSays(slot, on)
 
-                    switch == null || !switch.enabled || switch.checked == on -> Unit
+            val since = now - pressedAt
+            when {
+                // Asked before this SIM was touched, so it is about something else. Never agree to that.
+                yes != null && presses == 0 -> if (since > CLOSE_AFTER) {
+                    phone.goBack()
+                    pressedAt = now
+                }
 
-                    presses == 0 || since > PRESS_AGAIN_AFTER && presses < MOST_PRESSES -> {
-                        switch.press.now(asFinger = presses++ % 2 == 1)
-                        pressedAt = now
-                    }
+                yes != null -> if (since > ANSWER_AFTER) {
+                    yes.press.now(asFinger = answers++ % 2 == 1)
+                    pressedAt = now
+                }
+
+                switch == null || !switch.enabled || switch.checked == on -> Unit
+
+                presses == 0 || presses < MOST_PRESSES && since > (if (answers > 0) CHANGES_WITHIN else ASKS_WITHIN) -> {
+                    switch.press.now(asFinger = presses++ % 2 == 1)
+                    pressedAt = now
                 }
             }
 
@@ -87,7 +97,11 @@ class SimPresser(private val phone: SimPhone) {
                 waited > SIM_PATIENCE -> Why.NO_CHANGE
                 else -> null
             }
-            if (why != null) return Trouble(slot, why, last)
+            if (why != null) {
+                // The page could not be read, but Android says the SIM is on, which is what counts.
+                val fine = on && !foundSwitch && phone.isOn(slot) == true
+                return if (fine) null else Trouble(slot, why, last)
+            }
             phone.pause(LOOK_AGAIN_AFTER)
         }
     }
@@ -96,8 +110,16 @@ class SimPresser(private val phone: SimPhone) {
         const val LOOK_AGAIN_AFTER = 250L
         const val ANSWER_AFTER = 500L
         const val CLOSE_AFTER = 3_000L
-        const val PRESS_AGAIN_AFTER = 6_000L
         const val MOST_PRESSES = 4
+
+        /** A press that brought up no question by then did not get through. */
+        const val ASKS_WITHIN = 5_000L
+
+        /** After a yes the SIM needs a while, and pressing again would only get in the way. */
+        const val CHANGES_WITHIN = 15_000L
+
+        /** Normally Android's list of SIMs follows much sooner. If it does not, the page is believed. */
+        const val PAGE_IS_SURE_AFTER = 5_000L
 
         const val PAGE_PATIENCE = 15_000L
         const val SWITCH_PATIENCE = 15_000L

@@ -35,6 +35,10 @@ class LineMonitor(private val context: Context) {
 
     /** Call on the main thread. */
     fun refresh() {
+        val listed = sims.listed()?.map { it.simSlotIndex } ?: return
+        // Once Android's list has caught up, what the SIM page said is not needed any more.
+        context.store.update { copy(offByPage = offByPage.intersect(listed.toSet())) }
+
         val active = sims.active() ?: return
         val names = sims.names(active)
         // Remembered, so a SIM that is off can still be named.

@@ -294,7 +294,7 @@ def make_stand_in(pkg, label):
 
 
 def make_sim_page():
-    """A copy of Samsung's SIM page, and the program that switches the virtual SIM. Returns both files."""
+    """A copy of Samsung's SIM page, and the program that switches the virtual SIM on again. Returns both files."""
     folder = f"{OUT}/tmp_{SIM_PAGE}"
     os.makedirs(f"{folder}/res/values", exist_ok=True)
     os.makedirs(f"{folder}/classes", exist_ok=True)
@@ -666,8 +666,14 @@ def set_up():
     shot("15_setup_restricted")
 
 
+def reminders():
+    return sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
+
+
 @section("Switched off, on Android's own SIM page")
-def switched_off():
+def android_page():
+    _, program = make_sim_page()
+    adb("push", program, "/data/local/tmp/sim_power.dex")
     print("  SIMs:", sims())
     check("before: the SIM is on", sim_is_on())
     service = f"{PKG}/{PKG}.calls.SimSwitchService"
@@ -676,86 +682,73 @@ def switched_off():
     sh(f"am start -W -n {PKG}/.MainActivity")
     film("16_going_off", 12)
     check("once it is allowed, the SIM goes off by itself", wait_until(lambda: not sim_is_on(), 60), sims())
-    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 30))
-    pause(3)
-    check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
-    check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
+
+    # The virtual phone notes that the SIM is off, but unlike a real one it goes on listing it as on.
+    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 90))
+    pause(2)
     if find("permission_allow_button"):
         tap("permission_allow_button", scroll=False)
-    shot("17_switched_off")
-    check("the internet still works", reaches(uid("com.android.chrome")))
-    note = sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
-    check("a reminder says that the SIMs are off", "Your SIMs are switched off" in note, note)
-    print("  a call now: rang, declined =", ring(CALLER))
-
-    open_app()
+    check("what Android does not confirm is not claimed", wait_for(text="The .* SIM is still on"), screen_text())
+    check("the reminder does not claim it either", "Your SIMs are switched off" not in reminders(), reminders())
+    shot("17_not_confirmed")
+    sub = sims()[0][0]
+    print("  ", sh(f"CLASSPATH=/data/local/tmp/sim_power.dex app_process / SimPower {sub} true"), sims())
     to_top()
     tap("switch_calls")
-    film("18_coming_back", 12)
-    check("the SIM comes back by itself", wait_until(sim_is_on, 90), sims())
-    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
-    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
-    shot("19_back")
-    note = sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
-    check("the reminder is gone", "SIM" not in note, note)
-    pause(10)
-    rang, declined = ring(CALLER)
-    check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
+    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=40), screen_text())
 
 
 def page_log():
     return adb("logcat", "-d", "-s", "SimPage:*")
 
 
-def play_phone(todo, on, program):
-    """The copied SIM page only takes orders. This carries them out on the virtual SIM."""
-    agreed = wait_until(lambda: f"SIM 1 {todo}" in page_log(), 60)
-    if agreed:
-        sub = sims()[0][0]
-        print("  ", sh(f"CLASSPATH={program} app_process / SimPower {sub} {'true' if on else 'false'}"), sims())
-    return agreed
-
-
 @section("Switched off, on Samsung's SIM page")
-def samsung():
-    app, program = make_sim_page()
+def samsung_page():
+    app, _ = make_sim_page()
     check("the copy of Samsung's SIM page installs", "Success" in install(app))
-    adb("push", program, "/data/local/tmp/sim_power.dex")
-    program = "/data/local/tmp/sim_power.dex"
     adb("logcat", "-c")
     open_app()
     to_top()
     tap("switch_calls")
-    film("20_samsung_off", 6)
-    check("it presses the switch of SIM 1 and says yes", play_phone("off", False, program), page_log())
-    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    film("20_samsung_off", 8)
+    check("it presses the switch of SIM 1 and says yes", wait_until(lambda: "SIM 1 off" in page_log(), 40), page_log())
+    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     pause(2)
     check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
+    check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
+    to_top()
     shot("21_samsung_off")
+    check("the internet still works", reaches(uid("com.android.chrome")))
+    check("a reminder says that the SIMs are off", "Your SIMs are switched off" in reminders(), reminders())
 
     # This time with the button on the reminder.
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {PKG}/.MainActivity")
-    film("22_samsung_on", 6)
-    check("the button on the reminder switches it on again", play_phone("on", True, program), page_log())
-    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    film("22_samsung_on", 8)
+    check("the button on the reminder switches it on again", wait_until(lambda: "SIM 1 on" in page_log(), 40), page_log())
+    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    check("the reminder is gone", "SIM" not in reminders(), reminders())
     log = page_log()
-    check("nothing else on the page was touched", "WRONG" not in log and "SIM 2" not in log, log)
+    check("every press was needed and right", re.findall("SimPage *: (.*)", log) == ["SIM 1 off", "SIM 1 on"], log)
+    rang, declined = ring(CALLER)
+    check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
 
-    # A page on which the SIM never changes, to see what the app says then.
+    # A page on which the SIM never changes.
+    sh("settings put global sim_page_stubborn 1")
     open_app()
     to_top()
     tap("switch_calls")
-    pause(75)
-    check("the app comes back when it does not work", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    pause(70)
+    check("the app comes back when it does not work", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     check("it says that the SIM is still on", wait_for(text="The .* SIM is still on"), screen_text())
-    check("it offers to try again", wait_for("sims_again"))
     check("it says why", wait_for(text="did not change in time"), screen_text())
+    check("it offers to try again", wait_for("sims_again"))
     shot("23_stuck")
+    sh("settings delete global sim_page_stubborn")
     adb("uninstall", SIM_PAGE)
     to_top()
     tap("switch_calls")
-    check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=40), screen_text())
 
 
 @section("Coming from version 1.0 with a divert")
@@ -864,7 +857,7 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, switched_off, samsung, shapes, takeover, old_divert, pictures, crashes]
+             set_up, android_page, samsung_page, shapes, takeover, old_divert, pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):

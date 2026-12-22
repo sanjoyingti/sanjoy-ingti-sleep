@@ -1,6 +1,6 @@
 import java.lang.reflect.Method;
 
-/** Switches a SIM of the virtual phone off or on, with root: app_process / SimPower [subscription id] [true|false] */
+/** Switches a SIM of the virtual phone off or on, with root: app_process / SimPower [subscription id] [true or false] */
 public class SimPower {
     public static void main(String[] args) throws Exception {
         Object service = Class.forName("android.os.ServiceManager")

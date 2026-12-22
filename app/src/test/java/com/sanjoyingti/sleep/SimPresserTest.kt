@@ -21,19 +21,24 @@ import org.junit.Test
  */
 private class PretendGalaxy(
     private val opensAfter: Long = 1_200,
-    private val changeTakes: Long = 4_000,
+    var changeTakes: Long = 4_000,
+    /** The switches cannot be pressed while a SIM is changing. */
+    private val greysOut: Boolean = true,
     /** The page only reacts to a finger, not to the way a screen reader presses. */
     private val wantsFinger: Boolean = false,
     /** After the first SIM went off, the page asks something else. */
     private val asksSomethingElse: Boolean = false,
     private val marksNames: Boolean = true,
     private val title: String = "SIM",
+    /** Android's own list of SIMs goes on showing a SIM that is off. */
+    private val listsWrongly: Boolean = false,
 ) : SimPhone {
 
     private var clock = 0L
     val on = mutableMapOf(0 to true, 1 to true)
     var dataSwitching = false
     var agreedToSomethingElse = false
+    var questions = 0
     val history = mutableListOf<String>()
 
     private var question: Int? = null
@@ -52,7 +57,13 @@ private class PretendGalaxy(
         if (asksSomethingElse && history.size == 1) otherQuestion = true
     }
 
-    override fun isOn(slot: Int) = on.getValue(slot)
+    private val offByPage = mutableSetOf<Int>()
+
+    override fun isOn(slot: Int) = (listsWrongly || on.getValue(slot)) && slot !in offByPage
+
+    override fun pageSays(slot: Int, on: Boolean) {
+        if (on) offByPage -= slot else offByPage += slot
+    }
 
     override fun goBack() {
         question = null
@@ -66,7 +77,7 @@ private class PretendGalaxy(
             pieces += button("android:id/button2") { question = null; otherQuestion = false }
             pieces += button("android:id/button1") {
                 if (otherQuestion) agreedToSomethingElse = true
-                question?.let { changing = it to clock + changeTakes }
+                question?.let { if (changing == null) changing = it to clock + changeTakes }
                 question = null
                 otherQuestion = false
             }
@@ -76,8 +87,8 @@ private class PretendGalaxy(
             val id = "com.samsung.android.app.telephonyui:id/simName".takeIf { marksNames }
             pieces += Piece(id, "$title ${slot + 1}", false, false, true, top, top + 60)
             pieces += Piece(
-                "android:id/switch_widget", null, true, on.getValue(slot), changing == null, top + 50, top + 120,
-                hand { if (question == null && changing == null) question = slot },
+                "android:id/switch_widget", null, true, on.getValue(slot), changing == null || !greysOut, top + 50, top + 120,
+                hand { if (question == null) { question = slot; questions++ } },
             )
         }
         pieces += Piece(null, "Data switching and backup calling", false, false, true, 2420, 2480)
@@ -134,6 +145,41 @@ class SimPresserTest {
         assertNull(phone.switch(on = false, 1, 0))
         assertFalse(phone.agreedToSomethingElse)
         assertEquals(listOf("SIM 2 off", "SIM 1 off"), phone.history)
+    }
+
+    @Test
+    fun `the page is believed when Android's own list does not follow`() {
+        val phone = PretendGalaxy(listsWrongly = true)
+        assertNull(phone.switch(on = false, 1, 0))
+        assertEquals(mapOf(0 to false, 1 to false), phone.on)
+        assertEquals(listOf(false, false), listOf(phone.isOn(0), phone.isOn(1)))
+
+        assertNull(phone.switch(on = true, 0, 1))
+        assertEquals(mapOf(0 to true, 1 to true), phone.on)
+        assertEquals(listOf(true, true), listOf(phone.isOn(0), phone.isOn(1)))
+    }
+
+    @Test
+    fun `a SIM that went off too late to be noticed is switched on again all the same`() {
+        val phone = PretendGalaxy(changeTakes = 70_000, listsWrongly = true)
+        assertEquals(Why.NO_CHANGE, phone.switch(on = false, 0)?.why)
+        runBlocking { phone.pause(20_000) }
+        assertFalse(phone.on.getValue(0))
+        phone.changeTakes = 4_000
+        assertNull(phone.switch(on = true, 0))
+        assertTrue(phone.on.getValue(0))
+    }
+
+    @Test
+    fun `a slow change is not disturbed by pressing again`() {
+        val phone = PretendGalaxy(changeTakes = 12_000, greysOut = false)
+        assertNull(phone.switch(on = false, 0))
+        assertEquals(1, phone.questions)
+    }
+
+    @Test
+    fun `without a readable page Android's word counts for a SIM that is on`() {
+        assertNull(PretendGalaxy(opensAfter = 900_000).switch(on = true, 0))
     }
 
     @Test

@@ -21,6 +21,8 @@ data class State(
 
     /** SIMs the app switched off, by slot, in the order to switch them on again. */
     val simsOff: List<Int> = emptyList(),
+    /** SIMs whose switch on the SIM page is off, while Android's own list still has them. */
+    val offByPage: Set<Int> = emptySet(),
     /** The SIM that was used for mobile data before that. */
     val dataSlot: Int? = null,
     /** Names of the SIMs seen so far, so a SIM that is off can still be named. */
@@ -63,6 +65,7 @@ class Store(context: Context) {
         callMode = CallMode.entries.firstOrNull { it.name == prefs.getString("callMode", null) }
             ?: CallMode.BUSY,
         simsOff = slots("simsOff"),
+        offByPage = slots("offByPage").toSet(),
         dataSlot = prefs.getInt("dataSlot", -1).takeIf { it >= 0 },
         lineNames = prefs.getStringSet("lineNames", emptySet()).orEmpty()
             .mapNotNull { entry ->
@@ -79,6 +82,7 @@ class Store(context: Context) {
         putBoolean("callsStopped", s.callsStopped)
         putString("callMode", s.callMode.name)
         putString("simsOff", s.simsOff.joinToString(","))
+        putString("offByPage", s.offByPage.joinToString(","))
         putInt("dataSlot", s.dataSlot ?: -1)
         putStringSet("lineNames", s.lineNames.map { (slot, name) -> "$slot:$name" }.toSet())
         putString("oldDiverts", s.oldDiverts.joinToString(","))
