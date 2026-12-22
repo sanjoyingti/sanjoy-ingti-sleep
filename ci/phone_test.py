@@ -666,6 +666,12 @@ def set_up():
     shot("15_setup_restricted")
 
 
+def inside():
+    """What the app has written down, and what Android thinks of the SIM. For finding out what went wrong."""
+    print("  ", sh("getprop gsm.sim.state"), sims(),
+          re.findall(r'"(\w+)"(?: value="|>)([^"<]*)', sh(f"cat /data/data/{PKG}/shared_prefs/sleep.xml")), flush=True)
+
+
 def reminders():
     return sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
 
@@ -714,6 +720,7 @@ def samsung_page():
     check("it presses the switch of SIM 1 and says yes", wait_until(lambda: "SIM 1 off" in page_log(), 40), page_log())
     check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     pause(2)
+    inside()
     check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
     check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
     to_top()
@@ -725,7 +732,10 @@ def samsung_page():
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {PKG}/.MainActivity")
     film("22_samsung_on", 8)
     check("the button on the reminder switches it on again", wait_until(lambda: "SIM 1 on" in page_log(), 40), page_log())
-    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
+    inside()
+    # The virtual SIM needs a while until Android calls it ready again, and the app waits for that.
+    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 90))
+    inside()
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
     check("the reminder is gone", "SIM" not in reminders(), reminders())
     log = page_log()

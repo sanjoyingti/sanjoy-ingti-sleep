@@ -105,8 +105,8 @@ class SimPresser(private val phone: SimPhone) {
             if (why != null) {
                 // The page could not be read, but Android says the SIM is on, which is what counts.
                 if (on && !foundSwitch && phone.isOn(slot) == true) return null
-                // It was never seen on, so it must not pass for on.
-                if (on) phone.pageSays(slot, false)
+                // The page never showed it on, so it must not pass for on.
+                if (on && shown != true) phone.pageSays(slot, false)
                 return Trouble(slot, why, last)
             }
             phone.pause(LOOK_AGAIN_AFTER)

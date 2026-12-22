@@ -32,6 +32,8 @@ private class PretendGalaxy(
     private val title: String = "SIM",
     /** Android's own list of SIMs goes on showing a SIM that is off. */
     private val listsWrongly: Boolean = false,
+    /** How long a SIM needs after its switch went on until Android lists it. */
+    private val readyAfter: Long = 0,
 ) : SimPhone {
 
     private var clock = 0L
@@ -52,6 +54,7 @@ private class PretendGalaxy(
         val (slot, readyAt) = changing ?: return
         if (clock < readyAt) return
         on[slot] = !on.getValue(slot)
+        this.readyAt[slot] = clock + readyAfter
         history += "SIM ${slot + 1} ${if (on.getValue(slot)) "on" else "off"}"
         changing = null
         if (asksSomethingElse && history.size == 1) otherQuestion = true
@@ -59,7 +62,10 @@ private class PretendGalaxy(
 
     private val offByPage = mutableSetOf<Int>()
 
-    override fun isOn(slot: Int) = (listsWrongly || on.getValue(slot)) && slot !in offByPage
+    private val readyAt = mutableMapOf(0 to 0L, 1 to 0L)
+
+    override fun isOn(slot: Int) =
+        (listsWrongly || on.getValue(slot) && clock >= readyAt.getValue(slot)) && slot !in offByPage
 
     override fun pageSays(slot: Int, on: Boolean) {
         if (on) offByPage -= slot else offByPage += slot
@@ -178,6 +184,16 @@ class SimPresserTest {
         phone.changeTakes = 900_000
         assertEquals(Why.NO_CHANGE, phone.switch(on = true, 0)?.why)
         assertFalse(phone.isOn(0))
+    }
+
+    @Test
+    fun `a SIM that shows on but is not ready yet counts as on once it is`() {
+        val phone = PretendGalaxy(readyAfter = 90_000)
+        assertNull(phone.switch(on = false, 0))
+        assertEquals(Why.NO_CHANGE, phone.switch(on = true, 0)?.why)
+        assertFalse(phone.isOn(0))
+        runBlocking { phone.pause(60_000) }
+        assertTrue(phone.isOn(0))
     }
 
     @Test

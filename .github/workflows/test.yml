@@ -12,6 +12,9 @@ on:
       old:
         description: "Web address of the version before, to test updating from it"
         required: false
+      only:
+        description: "Parts of the phone test to run, by function name, separated by commas"
+        required: false
 
 permissions:
   contents: read
@@ -79,6 +82,7 @@ jobs:
         run: python3 ci/phone_test.py apk/release/app-release.apk apk/debug/app-debug.apk
         env:
           OUT: phone-test
+          ONLY: ${{ inputs.only }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
