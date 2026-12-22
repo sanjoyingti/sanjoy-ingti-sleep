@@ -203,8 +203,9 @@ def uid(pkg):
 
 def reaches(user, host="10.0.2.2", port=WEB_PORT, expect="hello from outside"):
     """Asks for a web page as this user id, exactly as an app with that id would."""
-    command = (f"su {user} sh -c 'printf \"GET / HTTP/1.0\\r\\nHost: {host}\\r\\n\\r\\n\" | "
-               f"timeout {int(6 * SLOW)} toybox nc -w {int(5 * SLOW)} {host} {port}'")
+    # The sleep keeps the line open until the answer has had time to arrive.
+    command = (f"su {user} sh -c '(printf \"GET / HTTP/1.0\\r\\nHost: {host}\\r\\n\\r\\n\"; sleep 3) | "
+               f"timeout {int(8 * SLOW)} toybox nc -w {int(6 * SLOW)} {host} {port}'")
     return expect in sh(command, timeout=30)
 
 
@@ -333,6 +334,8 @@ def cut_off():
     play = uid("com.google.android.gms")
     check("before: WhatsApp reaches the internet", reaches(whatsapp))
     check("before: Chrome reaches the internet", reaches(chrome))
+    check("before: WhatsApp reaches the wider internet", reaches(whatsapp, "example.com", 80, "HTTP/1"))
+    check("before: Chrome reaches the wider internet", reaches(chrome, "example.com", 80, "HTTP/1"))
 
     # A line that was open before the switch, like the one a chat app keeps to hear about calls.
     sh(f"rm -f /data/local/tmp/ticks; touch /data/local/tmp/ticks; chmod 666 /data/local/tmp/ticks")
@@ -370,6 +373,17 @@ def cut_off():
     check("WhatsApp's open line went dead at once", size() == now, f"{now} then {size()}")
     note = sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
     check("a reminder is in the notification shade", "Apps are cut off" in note, note)
+
+
+@section("Surfing in Chrome while everything else is cut off")
+def surf():
+    sh("echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line; "
+       "chmod 644 /data/local/tmp/chrome-command-line; am set-debug-app --persistent com.android.chrome")
+    sh("am start -a android.intent.action.VIEW -d http://example.com com.android.chrome")
+    page = wait_for(text="(?i)example domain", timeout=45)
+    shot("05b_surfing")
+    check("Chrome opens a web page", page, screen_text()[:400])
+    sh("am clear-debug-app; am force-stop com.android.chrome")
 
 
 @section("A new app installed meanwhile")
@@ -463,7 +477,8 @@ def busy():
     tap("explain_continue", scroll=False)
     check("Android asks for the caller ID app", wait_for(text="(?i)caller id"))
     shot("09_android_asks_caller_id")
-    tap(text="Sanjoy ingti sleep", scroll=False)
+    tap(text="^Sanjoy ingti sleep$", scroll=False)
+    pause(1)
     tap(text="(?i)set as default", scroll=False)
     check("Android asks for contacts", wait_for(text="(?i)access your contacts"))
     shot("10_android_asks_contacts")
@@ -652,7 +667,7 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     serve()
-    steps = [prepare, first_look, cut_off, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
+    steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
              switched_off, sim_page, shapes, takeover, pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
