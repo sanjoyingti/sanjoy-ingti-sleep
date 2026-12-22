@@ -720,8 +720,14 @@ def samsung_page():
     tap("switch_calls")
     film("20_samsung_off", 8)
     check("it presses the switch of SIM 1 and says yes", wait_until(lambda: "SIM 1 off" in page_log(), 40), page_log())
-    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
+    asks = "GrantPermissionsActivity"
+    back = wait_until(lambda: in_front(f"{PKG}/.MainActivity") or in_front(asks), 40)
     pause(2)
+    if in_front(asks):
+        # Android's question about notifications, for someone who has not switched on anything before.
+        shot("20_asks_notifications")
+        tap("permission_allow_button", scroll=False)
+    check("the app comes back by itself", back and in_front(f"{PKG}/.MainActivity"))
     inside()
     check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
     check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
