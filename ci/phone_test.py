@@ -208,6 +208,11 @@ def reaches(user, host="10.0.2.2", port=WEB_PORT, expect="hello from outside"):
     return expect in sh(command, timeout=30)
 
 
+def awake(*pkgs):
+    """Android itself blocks apps that sit in the background. Lift that, so only our app can be the cause."""
+    sh("cmd deviceidle whitelist " + " ".join(f"+{p}" for p in pkgs))
+
+
 def vpn_is_up():
     return "VPN CONNECTED" in sh("dumpsys connectivity | grep -i 'type: VPN\\|VPN CONNECTED\\|VPN\\[' | head -5") \
         or re.search(r"\btun\d", sh("ip link")) is not None
@@ -260,24 +265,21 @@ def install(apk):
 CALLER, FRIEND = "5551234567", "5557654321"
 
 
-def ring(number, seconds=7):
-    """Calls the phone. Returns whether it rang, and whether the caller was turned away by the phone."""
+def ring(number, seconds=8):
+    """Calls the phone. Returns whether it rang, and whether the phone turned the caller away itself."""
     adb("logcat", "-c")
     adb("emu", "gsm", "call", number)
-    rang, still_there = False, True
+    states = []
     end = time.time() + seconds * SLOW
     while time.time() < end:
-        dump = sh("dumpsys telecom | grep -m1 -i 'mRingingCalls\\|Ringer state\\|isRinging'; "
-                  "dumpsys activity activities | grep -m1 -i 'topResumedActivity'")
-        still_there = number in adb("emu", "gsm", "list")
-        if not still_there:
-            break
+        found = re.findall(r"mCallState=(\d)", sh("dumpsys telephony.registry"))
+        states.append("1" if "1" in found else "0")
         time.sleep(0.4)
-    log = adb("logcat", "-d", "-s", "Telecom:*", "TelecomFramework:*", timeout=60)
+    log = adb("logcat", "-d", "-s", "Telecom:*", timeout=60)
     with open(f"{OUT}/telecom_{number}_{int(time.time())}.log", "w") as f:
-        f.write(log + "\n" + dump)
-    rang = still_there and "allow call" in log.lower()
-    declined = not still_there
+        f.write(f"states: {''.join(states)}\n{log}")
+    rang = states[-1] == "1" and "allow call" in log
+    declined = states[-1] == "0" and "blocked call, rejecting" in log
     adb("emu", "gsm", "cancel", number)
     pause(2)
     return rang, declined
@@ -309,6 +311,7 @@ def prepare():
     check("a stand-in for WhatsApp installs", "Success" in install(make_stand_in(WHATSAPP, "WhatsApp")))
     wants = sh(f"dumpsys package {PKG} | grep 'android.permission.INTERNET'")
     check("the app has no internet permission of its own", not wants, wants)
+    awake(WHATSAPP, "com.android.chrome", "com.google.android.gms")
     sh("cmd uimode night no")
 
 
@@ -372,6 +375,7 @@ def cut_off():
 @section("A new app installed meanwhile")
 def new_app():
     check("a stand-in for Messenger installs", "Success" in install(make_stand_in(MESSENGER, "Messenger")))
+    awake(MESSENGER)
     messenger = uid(MESSENGER)
     check("it is cut off within a few seconds", wait_until(lambda: not reaches(messenger), 25))
     check("Chrome was not disturbed", reaches(uid("com.android.chrome")))
@@ -594,6 +598,30 @@ def shapes():
     pause(2)
 
 
+@section("Another VPN app takes over")
+def takeover():
+    if len(sys.argv) < 3:
+        return
+    other = f"{PKG}.debug"  # The debug build is a VPN app too, and Android sees it as a different app.
+    check("the other VPN app installs", "Success" in install(sys.argv[2]))
+    sh(f"appops set {PKG} ACTIVATE_VPN allow; appops set {other} ACTIVATE_VPN allow")
+    open_app()
+    to_top()
+    tap("switch_apps")
+    check("apps are cut off first", wait_for(text="Apps are cut off"))
+    sh(f"am start -W -n {other}/{PKG}.MainActivity")
+    pause(1.5)
+    tap("switch_apps")
+    pause(3)
+    note = sh("dumpsys notification --noredact | grep 'android.title'")
+    check("the app says that apps have internet again", "Apps have internet again" in note, note[:400])
+    sh(f"am force-stop {other}")
+    adb("uninstall", other)
+    open_app()
+    to_top()
+    check("its switch is off", not is_on("switch_apps"), screen_text())
+
+
 @section("Pictures of every state")
 def pictures():
     if len(sys.argv) < 3:
@@ -625,7 +653,7 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             switched_off, sim_page, shapes, pictures, crashes]
+             switched_off, sim_page, shapes, takeover, pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):

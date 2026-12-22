@@ -475,6 +475,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         )
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     @Composable
     private fun Explanation() {
         val (title, text) = when (explain) {
@@ -492,6 +493,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         }
         AlertDialog(
             onDismissRequest = { explain = null },
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             title = { Text(title, style = Type.title) },
             text = { Text(text, style = Type.body) },
             confirmButton = {
