@@ -8,6 +8,7 @@ import com.sanjoyingti.sleep.store
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,15 +56,23 @@ class SimSwitcher(private val context: Context) : SimPhone {
     }
 
     private suspend fun work(on: Boolean, openPage: () -> Unit): Trouble? {
-        withTimeoutOrNull(SERVICE_PATIENCE) { SimSwitchService.connected.filterNotNull().first() }
+        val service = withTimeoutOrNull(SERVICE_PATIENCE) { SimSwitchService.connected.filterNotNull().first() }
             ?: return Trouble(null, Why.NO_SERVICE, "")
 
         val slots = if (on) context.store.now.simsOff else rememberWhatIsOn()
         if (slots.isEmpty()) return null
 
-        withContext(Dispatchers.Main) { openPage() }
-        val presser = SimPresser(this)
-        val trouble = slots.firstNotNullOfOrNull { presser.press(it, on, context.store.now.lineNames) }
+        val banner = Banner(service, "Switching your SIMs ${if (on) "on" else "off"}, please wait")
+        val trouble = try {
+            withContext(Dispatchers.Main) {
+                banner.show()
+                openPage()
+            }
+            val presser = SimPresser(this)
+            slots.firstNotNullOfOrNull { presser.press(it, on, context.store.now.lineNames) }
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) { banner.hide() }
+        }
         SimSwitchService.connected.value?.comeBack()
         return trouble
     }

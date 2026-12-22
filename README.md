@@ -43,7 +43,8 @@ data SIM.
 - Android allows one VPN at a time, so another VPN app and *Cut off apps* cannot be on together.
 - A second copy of an app in Dual Messenger, Secure Folder or a work profile is not cut off.
 - While the SIMs are off you cannot make calls, and no SMS arrives, so no one-time passwords either.
-- The screen has to be on and unlocked while the app switches the SIMs, because it uses the real page.
+- The phone has to be unlocked while the app switches the SIMs, because it uses the real page. The app
+  keeps the screen on for that long.
 - Before uninstalling the app, switch *Stop phone calls* off, or switch the SIMs on by hand in the
   phone's settings.
 - Version 1.0 could pass calls on to another number. The app reminds you if that may still be so. To end

@@ -2,6 +2,7 @@ package com.sanjoyingti.sleep.apps
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
@@ -53,8 +54,15 @@ class AppCatalog(private val context: Context) {
     fun isInstalled(pkg: String): Boolean =
         runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess
 
-    private companion object {
-        const val GOOGLE_SEARCH = "com.google.android.googlequicksearchbox"
-        val LAUNCHER: Intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    companion object {
+        /** Android announces these when an app is installed or removed. */
+        val CHANGES = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+
+        private const val GOOGLE_SEARCH = "com.google.android.googlequicksearchbox"
+        private val LAUNCHER: Intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
     }
 }

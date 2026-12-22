@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="night">#0E1B22</color>
+    <color name="moonlight">#EEF2F0</color>
 
     <style name="Theme.Sleep" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/night</item>

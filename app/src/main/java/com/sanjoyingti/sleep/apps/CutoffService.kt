@@ -3,7 +3,6 @@ package com.sanjoyingti.sleep.apps
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.VpnService
@@ -56,15 +55,10 @@ class CutoffService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        val changes = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addDataScheme("package")
-        }
         ContextCompat.registerReceiver(
             this,
             packageChanges,
-            changes,
+            AppCatalog.CHANGES,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 

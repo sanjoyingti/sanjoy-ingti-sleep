@@ -72,14 +72,15 @@ public class SimPageActivity extends Activity {
 
     private void change(int slot, String todo) {
         Log.i("SimPage", "SIM " + (slot + 1) + " " + todo);
-        // With this setting the SIM never changes, to see what the app does then.
+        // With this setting the SIM never changes, to see what the app does then. The other one below
+        // is how long a change takes.
         if (Settings.Global.getInt(getContentResolver(), "sim_page_stubborn", 0) == 1) return;
         for (Switch s : switches) s.setEnabled(false);
         switches[slot].postDelayed(() -> {
             ON[slot] = !ON[slot];
             switches[slot].setChecked(ON[slot]);
             for (Switch s : switches) s.setEnabled(true);
-        }, 3000);
+        }, 1000L * Settings.Global.getInt(getContentResolver(), "sim_page_seconds", 3));
     }
 
     private View row(View left, View right, String whenOpened) {

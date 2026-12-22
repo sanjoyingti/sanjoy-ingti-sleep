@@ -503,11 +503,14 @@ def surf():
 
 @section("A new app installed meanwhile")
 def new_app():
+    open_app()
+    to_top()
     check("a stand-in for Messenger installs", "Success" in install(make_stand_in(MESSENGER, "Messenger")))
     awake(MESSENGER)
     messenger = uid(MESSENGER)
     check("it is cut off within a few seconds", wait_until(lambda: not reaches(messenger), 25))
     check("Chrome was not disturbed", reaches(uid("com.android.chrome")))
+    check("the open screen names it as well", wait_for(text="WhatsApp, Messenger"), screen_text())
 
 
 @section("Choosing apps")
@@ -715,6 +718,15 @@ def page_log():
     return adb("logcat", "-d", "-s", "SimPage:*")
 
 
+def says_so_on_top():
+    """Whether the app's own line is on the screen, above whatever else is."""
+    return "ty=ACCESSIBILITY_OVERLAY" in sh("dumpsys window windows")
+
+
+def screen_is_on():
+    return "Awake" in sh("dumpsys power | grep mWakefulness=")
+
+
 @section("Switched off, on Samsung's SIM page")
 def samsung_page():
     app, _ = make_sim_page()
@@ -741,12 +753,18 @@ def samsung_page():
     check("the internet still works", reaches(uid("com.android.chrome")))
     check("a reminder says that the SIMs are off", "Your SIMs are switched off" in reminders(), reminders())
 
-    # This time with the button on the reminder.
+    # This time with the button on the reminder. The SIM needs longer than the phone waits before it
+    # switches the screen off.
+    sh("settings put global sim_page_seconds 25; svc power stayon false; settings put system screen_off_timeout 15000")
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {PKG}/.MainActivity")
     film("22_samsung_on", 8)
     check("the button on the reminder switches it on again", wait_until(lambda: "SIM 1 on" in page_log(), 40), page_log())
-    inside()
+    check("a line on the screen says what is going on", says_so_on_top())
+    pause(18)
+    check("the screen stays on until it is done", screen_is_on())
     check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
+    check("the line is gone", wait_until(lambda: not says_so_on_top(), 5))
+    sh("settings delete global sim_page_seconds; svc power stayon true; settings put system screen_off_timeout 1800000")
     inside()
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
     check("the reminder is gone", "SIM" not in reminders(), reminders())

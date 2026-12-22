@@ -3,9 +3,11 @@ package com.sanjoyingti.sleep
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -101,6 +104,13 @@ class MainActivity : ComponentActivity(), HomeActions {
 
     /** Goes up each time the app comes to the front, to read the installed apps again. */
     private var visits by mutableIntStateOf(0)
+
+    /** Another app was installed or removed while this one is open. */
+    private val appChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            visits++
+        }
+    }
 
     private val askVpn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) cutApps()
@@ -172,6 +182,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         CutoffService.resume(this)
         Status.refreshCalls(this)
         visits++
+        ContextCompat.registerReceiver(this, appChanges, AppCatalog.CHANGES, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onResume() {
@@ -194,6 +205,7 @@ class MainActivity : ComponentActivity(), HomeActions {
     }
 
     override fun onStop() {
+        unregisterReceiver(appChanges)
         lineMonitor.stop()
         super.onStop()
     }
@@ -476,8 +488,9 @@ class MainActivity : ComponentActivity(), HomeActions {
     /** What the SIM page looked like, for whoever repairs the app. */
     override fun copyDetails() {
         val trouble = (simSwitcher.status.value as? SimSwitcher.Status.Stuck)?.trouble ?: return
-        val text = "Sanjoy ingti sleep ${BuildConfig.VERSION_NAME}, ${Build.MANUFACTURER} ${Build.MODEL}, " +
-            "Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n${trouble.why}\n${trouble.page}"
+        val text = "Sanjoy ingti sleep ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
+            "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
+            "${trouble.why}\n${trouble.page}"
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("SIM page", text))
     }
 
