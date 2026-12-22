@@ -413,7 +413,12 @@ def prepare():
         sh(f"am start -W -n {PKG}/.MainActivity")
         pause(3)
         check("this version installs over it", "Success" in install(sys.argv[1]))
-        print("  now installed:", sh(f"dumpsys package {PKG} | grep -m1 versionName"))
+        pause(3)
+        print("  now installed:", sh(f"dumpsys package {PKG} | grep -m1 versionName"),
+              "/ Android has opened it again by itself:", in_front(PKG))
+        # The app looks at what is installed each time it comes to the front, so leave it before
+        # the next app is installed.
+        sh("input keyevent HOME")
     else:
         check("the app installs", "Success" in install(sys.argv[1]))
     check("a stand-in for WhatsApp installs", "Success" in install(make_stand_in(WHATSAPP, "WhatsApp")))
