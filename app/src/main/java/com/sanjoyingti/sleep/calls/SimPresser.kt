@@ -48,7 +48,8 @@ class SimPresser(private val phone: SimPhone) {
         var pressedAt = start
         var presses = 0
         var answers = 0
-        var rightSince: Long? = null
+        var shown: Boolean? = null
+        var shownSince = start
         var foundSwitch = false
         var last = ""
 
@@ -64,10 +65,14 @@ class SimPresser(private val phone: SimPhone) {
             if (page != null) last = page.describe()
             if (switch != null) foundSwitch = true
 
-            val right = switch != null && switch.enabled && switch.checked == on && yes == null
-            rightSince = if (right) rightSince ?: now else null
-            if (on && right && phone.isOn(slot) == true) return null
-            if (rightSince != null && now - rightSince > PAGE_IS_SURE_AFTER) phone.pageSays(slot, on)
+            // While a question is open or the switch is greyed out, it may still jump.
+            val settled = switch?.takeIf { it.enabled && yes == null }?.checked
+            if (settled != shown) {
+                shown = settled
+                shownSince = now
+            }
+            if (settled != null && (settled && on || now - shownSince > PAGE_IS_SURE_AFTER)) phone.pageSays(slot, settled)
+            if (on && settled == true && phone.isOn(slot) == true) return null
 
             val since = now - pressedAt
             when {
@@ -99,8 +104,10 @@ class SimPresser(private val phone: SimPhone) {
             }
             if (why != null) {
                 // The page could not be read, but Android says the SIM is on, which is what counts.
-                val fine = on && !foundSwitch && phone.isOn(slot) == true
-                return if (fine) null else Trouble(slot, why, last)
+                if (on && !foundSwitch && phone.isOn(slot) == true) return null
+                // It was never seen on, so it must not pass for on.
+                if (on) phone.pageSays(slot, false)
+                return Trouble(slot, why, last)
             }
             phone.pause(LOOK_AGAIN_AFTER)
         }

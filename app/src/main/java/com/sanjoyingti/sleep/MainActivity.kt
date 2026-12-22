@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity(), HomeActions {
     private var screen by mutableStateOf(Screen.HOME)
     private var explain by mutableStateOf<Explain?>(null)
 
-    /** The setup page was opened by the switch, so saving it also switches calls off. */
+    /** The setup page was opened by the switch, so calls are stopped as soon as it is done. */
     private var startAfterSetup = false
 
     /** When a permission was last requested. */
@@ -316,7 +316,7 @@ class MainActivity : ComponentActivity(), HomeActions {
 
     /** Forgets the SIMs the app had switched off once they are all on again. */
     private suspend fun settle(ui: HomeUi) {
-        if (!ui.comingBack || ui.steps.isEmpty() || !ui.steps.all { it.done }) return
+        if (!ui.comingBack || ui.steps.isEmpty() || ui.steps.any { !it.done || it.underWay }) return
         delay(1_800) // Long enough to see the last tick.
         val usedForData = store.now.dataSlot
         store.update { copy(simsOff = emptyList(), dataSlot = null) }

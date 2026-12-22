@@ -171,6 +171,16 @@ class SimPresserTest {
     }
 
     @Test
+    fun `a SIM that will not come back is not said to be on`() {
+        val phone = PretendGalaxy(changeTakes = 70_000, listsWrongly = true)
+        phone.switch(on = false, 0)
+        runBlocking { phone.pause(20_000) }
+        phone.changeTakes = 900_000
+        assertEquals(Why.NO_CHANGE, phone.switch(on = true, 0)?.why)
+        assertFalse(phone.isOn(0))
+    }
+
+    @Test
     fun `a slow change is not disturbed by pressing again`() {
         val phone = PretendGalaxy(changeTakes = 12_000, greysOut = false)
         assertNull(phone.switch(on = false, 0))
