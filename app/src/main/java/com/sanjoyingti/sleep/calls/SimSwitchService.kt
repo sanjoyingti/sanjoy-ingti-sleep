@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.provider.Settings
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
@@ -47,6 +48,11 @@ class SimSwitchService : AccessibilityService() {
 
     /** What the SIM page shows now, or null while it is not on the screen. */
     fun page(): SimPage? {
+        // Android hands out what it remembers of a page, and misses changes: a switch could look greyed
+        // out long after it is not. So every look starts afresh.
+        val forgets = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (forgets) clearCache()
+
         val roots = runCatching { windows }.getOrNull().orEmpty()
             .sortedByDescending { it.layer }
             .mapNotNull { it.root }
@@ -57,6 +63,7 @@ class SimSwitchService : AccessibilityService() {
         val waiting = ArrayDeque(roots)
         while (waiting.isNotEmpty() && pieces.size < MOST_PIECES) {
             val node = waiting.removeFirst()
+            if (!forgets && !node.refresh()) continue
             pieces += piece(node)
             for (i in 0 until node.childCount) node.getChild(i)?.let(waiting::addLast)
         }

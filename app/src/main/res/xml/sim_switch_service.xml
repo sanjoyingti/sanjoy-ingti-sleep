@@ -12,7 +12,6 @@
     android:canRetrieveWindowContent="true"
     android:description="@string/sim_switch_description"
     android:isAccessibilityTool="false"
-    android:notificationTimeout="500"
     android:packageNames="com.samsung.android.app.telephonyui,com.android.settings"
     android:settingsActivity="com.sanjoyingti.sleep.MainActivity"
     android:summary="@string/sim_switch_summary" />

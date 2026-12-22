@@ -7,6 +7,7 @@ Apps are cut off for real (network traffic is sent as each app's own user id) an
 come in (through the emulator's modem). Screenshots and logs end up in the folder $OUT.
 """
 
+import functools
 import http.server
 import os
 import re
@@ -170,6 +171,7 @@ def check(name, ok, detail=""):
 
 def section(title):
     def wrap(fn):
+        @functools.wraps(fn)
         def run():
             print(f"\n== {title}", flush=True)
             try:
@@ -733,8 +735,7 @@ def samsung_page():
     film("22_samsung_on", 8)
     check("the button on the reminder switches it on again", wait_until(lambda: "SIM 1 on" in page_log(), 40), page_log())
     inside()
-    # The virtual SIM needs a while until Android calls it ready again, and the app waits for that.
-    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 90))
+    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     inside()
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
     check("the reminder is gone", "SIM" not in reminders(), reminders())
