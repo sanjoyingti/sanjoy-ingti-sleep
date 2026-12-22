@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    flagReportViewIds is needed to tell the SIM switches from the others on the page. The service
+    asks for no events except from the SIM page, and reads the screen only while the app is
+    switching SIMs.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/sim_switch_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="500"
+    android:packageNames="com.samsung.android.app.telephonyui,com.android.settings"
+    android:settingsActivity="com.sanjoyingti.sleep.MainActivity"
+    android:summary="@string/sim_switch_summary" />

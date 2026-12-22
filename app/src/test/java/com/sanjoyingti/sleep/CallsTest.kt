@@ -1,70 +1,17 @@
 package com.sanjoyingti.sleep
 
 import com.sanjoyingti.sleep.calls.Carriers
-import com.sanjoyingti.sleep.calls.DivertCodes
 import com.sanjoyingti.sleep.calls.Line
-import com.sanjoyingti.sleep.calls.PhoneNumbers
-import com.sanjoyingti.sleep.calls.Step
+import com.sanjoyingti.sleep.calls.Piece
+import com.sanjoyingti.sleep.calls.SimPage
 import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.ui.inWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
-class PhoneNumbersTest {
-
-    private fun clean(typed: String) = PhoneNumbers.clean(typed, indian = true)
-
-    @Test
-    fun `all the usual ways to write an Indian number give the same ten digits`() {
-        val ways = listOf(
-            "9876543210",
-            "98765 43210",
-            "98765-43210",
-            "+91 98765 43210",
-            "919876543210",
-            "0091 98765 43210",
-            "09876543210",
-            " (98765) 43210 ",
-        )
-        ways.forEach { assertEquals(it, "9876543210", clean(it)) }
-    }
-
-    @Test
-    fun `anything that cannot be an Indian mobile number is refused`() {
-        val wrong = listOf(
-            "", " ", "+", "987654321", "98765432101", "1234567890", "5876543210",
-            "98765x3210", "*21*9876543210#", "9876543210#", "+1 212 555 0100", "98765+43210",
-        )
-        wrong.forEach { assertNull(it, clean(it)) }
-    }
-
-    @Test
-    fun `other countries keep their own format`() {
-        assertEquals("+4915112345678", PhoneNumbers.clean("+49 151 12345678", indian = false))
-        assertNull(PhoneNumbers.clean("12345", indian = false))
-        assertNull(PhoneNumbers.clean("**21*1234567#", indian = false))
-    }
-
-    @Test
-    fun `numbers are shown the way they are read out`() {
-        assertEquals("98765 43210", PhoneNumbers.pretty("9876543210"))
-        assertEquals("+4915112345678", PhoneNumbers.pretty("+4915112345678"))
-    }
-}
-
-class DivertCodesTest {
-
-    @Test
-    fun `Airtel uses the standard codes and Jio its own`() {
-        assertEquals("**21*9876543210#", DivertCodes.on(jio = false, "9876543210"))
-        assertEquals("##21#", DivertCodes.off(jio = false))
-        assertEquals("*401*9876543210", DivertCodes.on(jio = true, "9876543210"))
-        assertEquals("*402", DivertCodes.off(jio = true))
-    }
-}
 
 class CarriersTest {
 
@@ -83,122 +30,139 @@ class CarriersTest {
         assertEquals("SIM 2", Carriers.name(listOf(null, " "), "404", "10", 1))
         assertEquals("Vivacom", Carriers.name(listOf("Vivacom"), "284", "03", 0))
     }
+
+    @Test
+    fun `a name on the SIM page is matched to the SIM, however it is written`() {
+        assertTrue(Carriers.same("Jio True5G", "Jio"))
+        assertTrue(Carriers.same(" airtel ", "Airtel"))
+        assertTrue(Carriers.same("T-Mobile", "T-Mobile"))
+        assertFalse(Carriers.same("Jio True5G", "Airtel"))
+        assertFalse(Carriers.same("Mobile data", "T-Mobile"))
+        assertFalse(Carriers.same("SIM 2", "SIM 1"))
+    }
 }
+
 
 class StepsTest {
 
-    private val plan = OffPlan(offSlot = 0, target = "9876543210")
-    private fun jio(on: Boolean) = Line(0, if (on) 1 else -1, "Jio", jio = true, on = on, diverted = null)
-    private fun airtel(diverted: Boolean?) = Line(1, 2, "Airtel", jio = false, on = true, diverted = diverted)
+    private val jio = Line(0, "Jio", on = true)
+    private val airtel = Line(1, "Airtel", on = true)
 
     @Test
-    fun `nothing is done at the start`() {
-        val steps = Steps.goingOff(plan, listOf(jio(true), airtel(false)), State())
-        assertEquals(2, steps.size)
-        assertTrue(steps[0] is Step.Divert && steps[0].name == "Airtel")
-        assertTrue(steps[1] is Step.TurnSimOff && steps[1].name == "Jio")
-        assertTrue(steps.none { it.done })
+    fun `a SIM is done when the phone says so, not when its switch was pressed`() {
+        val steps = Steps.switchingOff(listOf(jio, airtel.copy(on = false)), underWay = true)
+        assertEquals(listOf(false, true), steps.map { it.done })
     }
 
     @Test
-    fun `a divert that was already there does not count`() {
-        val steps = Steps.goingOff(plan, listOf(jio(false), airtel(true)), State())
-        assertFalse(steps[0].done)
-        assertTrue(steps[1].done)
+    fun `only the SIMs the app switched off come back`() {
+        val lines = listOf(jio.copy(on = false), airtel.copy(on = false))
+        val steps = Steps.switchingOn(State(simsOff = listOf(1)), lines, underWay = false)
+        assertEquals(listOf("Airtel"), steps.map { it.line.name })
+        assertFalse(steps.single().done)
+        assertTrue(Steps.switchingOn(State(simsOff = listOf(1)), listOf(jio, airtel), underWay = false).all { it.done })
     }
 
     @Test
-    fun `the network's confirmation or the user's word finishes the divert`() {
-        val sent = State(diverts = setOf(1))
-        fun divert(diverted: Boolean?, state: State) =
-            Steps.goingOff(plan, listOf(jio(true), airtel(diverted)), state)[0] as Step.Divert
+    fun `the mobile data SIM goes off last, so it comes back first`() {
+        assertEquals(listOf(1, 0), Steps.orderOff(setOf(0, 1), dataSlot = 0))
+        assertEquals(listOf(0, 1), Steps.orderOff(setOf(0, 1), dataSlot = 1))
+        assertEquals(listOf(0, 1), Steps.orderOff(setOf(1, 0), dataSlot = null))
+        assertEquals(listOf(1), Steps.orderOff(setOf(1), dataSlot = 0))
+        assertEquals(emptyList<Int>(), Steps.orderOff(emptySet(), dataSlot = 0))
+    }
+}
 
-        assertTrue(divert(false, sent).sent)
-        assertFalse(divert(false, sent).done)
-        assertFalse(divert(null, sent).done)
-        assertTrue(divert(true, sent).done)
-        assertTrue(divert(null, sent.copy(confirmed = setOf(1))).done)
+class SimPageTest {
+
+    private val names = mapOf(0 to "Jio", 1 to "Airtel")
+
+    private fun text(text: String, top: Int, id: String? = null) =
+        Piece(id, text, isSwitch = false, checked = false, enabled = true, top, top + 60)
+
+    private fun switch(top: Int, on: Boolean = true, enabled: Boolean = true) =
+        Piece("android:id/switch_widget", null, isSwitch = true, checked = on, enabled, top, top + 70)
+
+    private fun simName(text: String, top: Int) =
+        text(text, top, "com.samsung.android.app.telephonyui:id/simName")
+
+    /** The SIM manager of a Galaxy S25 Ultra: two SIMs, and further down a switch that is none of our business. */
+    private fun samsung(first: Piece, second: Piece, vararg more: Piece) = SimPage(
+        listOf(
+            text("SIM manager", 260),
+            text("SIM cards", 460),
+            simName("SIM 1", 560), text("Jio True5G", 630, "x:id/plmn"), first,
+            simName("SIM 2", 850), text("airtel", 920, "x:id/plmn"), second,
+            text("Preferred SIMs", 1580),
+            text("Calls", 1700), text("SIM 1", 1770),
+            text("Mobile data", 2130), text("SIM 1", 2200),
+            text("Data switching and backup calling", 2420), switch(2415, on = false),
+            *more,
+        ),
+        rowReach = 116,
+    )
+
+    @Test
+    fun `on a Galaxy the two SIM switches are found, and the third switch is left alone`() {
+        val first = switch(615)
+        val second = switch(905)
+        val page = samsung(first, second)
+        assertEquals(listOf(first, second), page.simSwitches(names.values))
+        assertSame(first, page.switchOf(0, names))
+        assertSame(second, page.switchOf(1, names))
     }
 
     @Test
-    fun `coming back lists only what was changed`() {
-        assertEquals(1, Steps.comingBack(plan, listOf(jio(true), airtel(false)), State()).size)
-        val steps = Steps.comingBack(plan, listOf(jio(false), airtel(true)), State(diverts = setOf(1)))
-        assertTrue(steps[0] is Step.TurnSimOn && steps[0].name == "Jio")
-        assertTrue(steps[1] is Step.RemoveDivert && steps[1].name == "Airtel")
-        assertTrue(steps.none { it.done })
+    fun `nicknames on the page do not matter`() {
+        val page = SimPage(
+            listOf(simName("Office", 560), switch(615), simName("Home", 850), switch(905)),
+            rowReach = 116,
+        )
+        assertEquals(2, page.simSwitches(names.values).size)
+        assertSame(page.simSwitches(names.values)[1], page.switchOf(1, names))
     }
 
     @Test
-    fun `coming back waits until the phone reports the divert gone`() {
-        val state = State(diverts = setOf(1), removing = setOf(1))
-        assertFalse(Steps.comingBack(plan, listOf(jio(true), airtel(true)), state)[1].done)
-        assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(false)), state).all { it.done })
+    fun `a SIM without a switch next to it is never mixed up with another switch`() {
+        val page = SimPage(
+            listOf(simName("SIM 1", 560), simName("SIM 2", 850), text("Data switching", 2420), switch(2415)),
+            rowReach = 116,
+        )
+        assertEquals(emptyList<Piece>(), page.simSwitches(names.values))
+        assertNull(page.switchOf(0, names))
     }
 
     @Test
-    fun `a phone that does not report diverts needs the user's word both ways`() {
-        val on = State(diverts = setOf(1), confirmed = setOf(1))
-        assertTrue(Steps.goingOff(plan, listOf(jio(false), airtel(null)), on).all { it.done })
-        val dialled = on.copy(removing = setOf(1))
-        assertFalse(Steps.comingBack(plan, listOf(jio(true), airtel(null)), dialled)[1].done)
-        val told = dialled.copy(confirmed = emptySet())
-        assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(null)), told).all { it.done })
+    fun `on other phones the SIM is found by its name`() {
+        val sim = switch(690)
+        val page = SimPage(
+            listOf(
+                text("SIMs", 480), text("T-Mobile", 660), text("+1 555-123-4567", 720), sim,
+                text("Mobile data", 860), text("Mobile data", 980), switch(1010),
+            ),
+            rowReach = 116,
+        )
+        assertEquals(listOf(sim), page.simSwitches(listOf("T-Mobile")))
+        assertSame(sim, page.switchOf(0, mapOf(0 to "T-Mobile")))
+        // A single SIM in the second slot is still the only one on the page.
+        assertSame(sim, page.switchOf(1, mapOf(1 to "T-Mobile")))
+        assertNull(page.switchOf(0, mapOf(0 to "Jio")))
     }
 
     @Test
-    fun `a divert that stays on is done both ways`() {
-        val kept = State(diverts = setOf(1), keepDiverts = true)
-        assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(true)), kept).all { it.done })
-        assertFalse(Steps.comingBack(plan, listOf(jio(false), airtel(true)), kept).all { it.done })
-        val next = Steps.goingOff(plan, listOf(jio(true), airtel(true)), kept)
-        assertEquals(listOf("Jio"), next.filterNot { it.done }.map { it.name })
+    fun `yes is only the button that agrees`() {
+        fun button(id: String, enabled: Boolean = true) = Piece(id, "x", false, false, enabled, 0, 10)
+        val yes = button("android:id/button1")
+        assertSame(yes, SimPage(listOf(button("android:id/button2"), yes), 10).yesButton)
+        assertNull(SimPage(listOf(button("android:id/button2"), button("x:id/button1")), 10).yesButton)
+        assertNull(SimPage(listOf(button("android:id/button1", enabled = false)), 10).yesButton)
     }
 
     @Test
-    fun `a divert to a number outside this phone can never be left on`() {
-        val outside = OffPlan(offSlot = null, target = "9876543210")
-        val state = State(diverts = setOf(1), keepDiverts = true)
-        val step = Steps.comingBack(outside, listOf(jio(true), airtel(true)), state).single() as Step.RemoveDivert
-        assertNull(step.into)
-        assertFalse(step.kept)
-        assertFalse(step.done)
-    }
-
-    @Test
-    fun `calls ring again as soon as the SIM is on, even with the divert into it`() {
-        val state = State(diverts = setOf(1))
-        assertFalse(Steps.ringsAlready(Steps.comingBack(plan, listOf(jio(false), airtel(true)), state)))
-        assertTrue(Steps.ringsAlready(Steps.comingBack(plan, listOf(jio(true), airtel(true)), state)))
-        val outside = OffPlan(offSlot = null, target = "9876543210")
-        assertFalse(Steps.ringsAlready(Steps.comingBack(outside, listOf(jio(true), airtel(true)), state)))
-        // Without access to the SIMs nothing is known, so nothing is claimed.
-        assertFalse(Steps.ringsAlready(Steps.comingBack(plan, emptyList(), state)))
-    }
-
-    @Test
-    fun `a code that went out on the wrong SIM is noticed`() {
-        val sent = State(diverts = setOf(1))
-        val jioDiverted = jio(true).copy(diverted = true)
-        assertEquals("Jio", Steps.wrongSim(plan, listOf(jioDiverted, airtel(false)), sent)?.name)
-        assertNull(Steps.wrongSim(plan, listOf(jio(true), airtel(true)), sent))
-        assertNull(Steps.wrongSim(plan, listOf(jioDiverted, airtel(false)), State()))
-    }
-
-    @Test
-    fun `starting again after half of the way back sends the code again`() {
-        val state = State(diverts = setOf(1), removing = setOf(1))
-        val divert = Steps.goingOff(plan, listOf(jio(true), airtel(false)), state)[0] as Step.Divert
-        assertFalse(divert.sent)
-        assertFalse(divert.done)
-    }
-
-    @Test
-    fun `without a SIM to turn off every line is diverted`() {
-        val both = OffPlan(offSlot = null, target = "9876543210")
-        val steps = Steps.goingOff(both, listOf(jio(true), airtel(false)), State())
-        assertTrue(steps.all { it is Step.Divert })
-        assertEquals(listOf("Jio", "Airtel"), steps.map { it.name })
+    fun `the details for repair hold no phone numbers`() {
+        val text = samsung(switch(615), switch(905), text("+91 98765 43210", 700)).describe()
+        assertFalse(text, "98765" in text)
+        assertTrue(text, "x:id/plmn" in text && "ON" in text && "OFF" in text)
     }
 }
 

@@ -3,6 +3,9 @@ package com.sanjoyingti.sleep
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -42,10 +45,12 @@ import com.sanjoyingti.sleep.apps.AppCatalog
 import com.sanjoyingti.sleep.apps.CutRules
 import com.sanjoyingti.sleep.apps.CutoffService
 import com.sanjoyingti.sleep.apps.InstalledApp
-import com.sanjoyingti.sleep.calls.DivertCodes
+import com.sanjoyingti.sleep.calls.Carriers
 import com.sanjoyingti.sleep.calls.Line
 import com.sanjoyingti.sleep.calls.LineMonitor
-import com.sanjoyingti.sleep.calls.Step
+import com.sanjoyingti.sleep.calls.SimSwitchService
+import com.sanjoyingti.sleep.calls.SimSwitcher
+import com.sanjoyingti.sleep.calls.Sims
 import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.AppsScreen
@@ -54,7 +59,7 @@ import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
 import com.sanjoyingti.sleep.ui.LocalPalette
-import com.sanjoyingti.sleep.ui.OffSetupScreen
+import com.sanjoyingti.sleep.ui.SetupScreen
 import com.sanjoyingti.sleep.ui.SleepTheme
 import com.sanjoyingti.sleep.ui.Type
 import com.sanjoyingti.sleep.ui.quietness
@@ -63,7 +68,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { HOME, APPS, OFF_SETUP }
+private enum class Screen { HOME, APPS, SETUP }
 
 /** Shown before Android asks something, so the question makes sense when it comes. */
 private enum class Explain { VPN, BUSY }
@@ -78,6 +83,10 @@ class MainActivity : ComponentActivity(), HomeActions {
     private var isCallerIdApp by mutableStateOf(false)
     private var seesContacts by mutableStateOf(false)
     private var seesPhone by mutableStateOf(false)
+
+    /** Accessibility is switched on for this app, so it can press the SIM switches. */
+    private var canPress by mutableStateOf(false)
+    private var beenToAccessibility by mutableStateOf(false)
     private var hasSecondProfile by mutableStateOf(false)
     private var problem by mutableStateOf<String?>(null)
 
@@ -117,6 +126,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         readAccess()
         lineMonitor.start()
         if (!seesPhone && refusedByItself()) openAppSettings()
+        continueAfterSetup()
     }
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -130,6 +140,9 @@ class MainActivity : ComponentActivity(), HomeActions {
         savedInstanceState?.let {
             screen = Screen.entries[it.getInt("screen")]
             startAfterSetup = it.getBoolean("startAfterSetup")
+            beenToAccessibility = it.getBoolean("beenToAccessibility")
+            // What the app was once opened for has been done long ago.
+            intent = Intent(this, MainActivity::class.java)
         }
 
         lifecycleScope.launch {
@@ -150,15 +163,34 @@ class MainActivity : ComponentActivity(), HomeActions {
         super.onSaveInstanceState(outState)
         outState.putInt("screen", screen.ordinal)
         outState.putBoolean("startAfterSetup", startAfterSetup)
+        outState.putBoolean("beenToAccessibility", beenToAccessibility)
     }
 
     override fun onStart() {
         super.onStart()
-        readAccess()
         lineMonitor.start()
         CutoffService.resume(this)
         Status.refreshCalls(this)
         visits++
+    }
+
+    override fun onResume() {
+        super.onResume()
+        readAccess()
+        obey(intent)
+        continueAfterSetup()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    /** The button on the reminder that the SIMs are off. */
+    private fun obey(intent: Intent) {
+        if (intent.action != LET_CALLS_IN) return
+        setIntent(Intent(this, MainActivity::class.java))
+        if (store.now.callsStopped) setCalls(false)
     }
 
     override fun onStop() {
@@ -171,7 +203,8 @@ class MainActivity : ComponentActivity(), HomeActions {
             .isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
         seesContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
-        seesPhone = lineMonitor.hasAccess
+        seesPhone = lineMonitor.sims.hasAccess
+        canPress = SimSwitchService.isAllowed(this)
         hasSecondProfile = getSystemService(UserManager::class.java).userProfiles.size > 1
     }
 
@@ -181,6 +214,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         val state by store.state.collectAsStateWithLifecycle()
         val wallUp by CutoffService.isUp.collectAsStateWithLifecycle()
         val lines by lineMonitor.lines.collectAsStateWithLifecycle()
+        val switching by simSwitcher.status.collectAsStateWithLifecycle()
 
         // Read together, so the list can never be changed before the browsers in it are known.
         val installed by produceState<Installed?>(null, visits) {
@@ -193,8 +227,9 @@ class MainActivity : ComponentActivity(), HomeActions {
             value = withContext(Dispatchers.IO) { summarise(known, allowed) }
         }
 
-        val ui = describe(state, wallUp, lines, summary)
+        val ui = describe(state, wallUp, lines, switching, summary)
         LaunchedEffect(ui.comingBack, ui.steps) { settle(ui) }
+        LaunchedEffect(ui.callsNow, switching) { afterSwitching(ui, switching) }
 
         SleepTheme(ui.quietness()) {
             Box(Modifier.semantics { testTagsAsResourceId = true }) {
@@ -208,21 +243,20 @@ class MainActivity : ComponentActivity(), HomeActions {
                             store.update { copy(allowed = if (keep) allowed + pkg else allowed - pkg) }
                         },
                     )
-                    Screen.OFF_SETUP -> OffSetupScreen(
-                        hasAccess = seesPhone,
-                        lines = lines,
-                        plan = state.plan,
-                        indian = lineMonitor.isIndian,
-                        numberOf = lineMonitor::numberOf,
-                        onAllowPhone = ::allowPhone,
+                    Screen.SETUP -> SetupScreen(
+                        seesPhone = seesPhone,
+                        canPress = canPress,
+                        cameBackWithout = beenToAccessibility,
+                        onAllowPhone = { request(askPhone, Sims.PERMISSION) },
+                        onOpenAccessibility = ::openAccessibility,
+                        onOpenAppInfo = ::openAppSettings,
                         onBack = ::leaveSetup,
-                        onSave = ::savePlan,
                     )
                 }
                 Explanation()
             }
             BackHandler(enabled = screen != Screen.HOME) {
-                if (screen == Screen.OFF_SETUP) leaveSetup() else screen = Screen.HOME
+                if (screen == Screen.SETUP) leaveSetup() else screen = Screen.HOME
             }
         }
     }
@@ -237,22 +271,27 @@ class MainActivity : ComponentActivity(), HomeActions {
         )
     }
 
-    private fun describe(state: State, wallUp: Boolean, lines: List<Line>, apps: AppSummary?): HomeUi {
-        val wantsOff = state.callsStopped && state.callMode == CallMode.SWITCHED_OFF
-        val comingBack = state.engaged && !wantsOff
+    private fun describe(
+        state: State,
+        wallUp: Boolean,
+        lines: List<Line>,
+        switching: SimSwitcher.Status,
+        apps: AppSummary?,
+    ): HomeUi {
+        val underWay = switching == SimSwitcher.Status.Working
+        val comingBack = !state.wantsSimsOff && state.simsOff.isNotEmpty()
         val steps = when {
-            state.plan == null -> emptyList()
-            wantsOff -> Steps.goingOff(state.plan, lines, state)
-            comingBack -> Steps.comingBack(state.plan, lines, state)
+            state.wantsSimsOff -> Steps.switchingOff(lines, underWay)
+            comingBack -> Steps.switchingOn(state, lines, underWay)
             else -> emptyList()
         }
         val callsNow = when {
-            wantsOff && steps.isNotEmpty() && steps.all { it.done } -> CallsNow.STOPPED
-            // While "switched off" is not finished yet, calls are declined if the app is able to.
+            state.wantsSimsOff && steps.isNotEmpty() && steps.all { it.done } -> CallsNow.STOPPED
+            // Until every SIM is off, calls are declined if the app is able to.
             state.callsStopped && isCallerIdApp && seesContacts -> CallsNow.STOPPED
             state.callsStopped && isCallerIdApp -> CallsNow.CONTACTS_RING
             state.callsStopped -> CallsNow.RINGING
-            comingBack && !Steps.ringsAlready(steps) -> CallsNow.NOT_BACK
+            comingBack && steps.any { !it.done } -> CallsNow.NOT_BACK
             else -> CallsNow.RINGING
         }
         return HomeUi(
@@ -264,27 +303,42 @@ class MainActivity : ComponentActivity(), HomeActions {
             mode = state.callMode,
             lineNames = state.lineNames,
             callsNow = callsNow,
-            plan = state.plan,
-            steps = steps,
-            comingBack = comingBack,
-            needsPhoneAccess = (wantsOff || comingBack) && !seesPhone,
             seesContacts = seesContacts,
             isCallerIdApp = isCallerIdApp,
-            keepsDivert = state.keepDiverts && state.diverts.isNotEmpty() && !state.engaged,
-            wrongSim = state.plan?.let { Steps.wrongSim(it, lines, state) }?.name,
+            canSwitchSims = seesPhone && canPress,
+            steps = steps,
+            comingBack = comingBack,
+            trouble = (switching as? SimSwitcher.Status.Stuck)?.trouble,
+            oldDiverts = state.oldDiverts.map { state.lineNames[it] ?: "SIM ${it + 1}" },
             problem = problem,
         )
     }
 
-    /** Finishes once every line is back to normal, and forgets the diverts unless they stay on. */
+    /** Forgets the SIMs the app had switched off once they are all on again. */
     private suspend fun settle(ui: HomeUi) {
         if (!ui.comingBack || ui.steps.isEmpty() || !ui.steps.all { it.done }) return
         delay(1_800) // Long enough to see the last tick.
-        store.update {
-            if (keepDiverts) copy(engaged = false, removing = emptySet())
-            else copy(engaged = false, diverts = emptySet(), confirmed = emptySet(), removing = emptySet())
-        }
+        val usedForData = store.now.dataSlot
+        store.update { copy(simsOff = emptyList(), dataSlot = null) }
         Status.refreshCalls(this)
+        lifecycleScope.launch { tellIfDataMoved(usedForData) }
+    }
+
+    /** Android picks a mobile data SIM by itself while SIMs come and go, and it may pick the other one. */
+    private suspend fun tellIfDataMoved(before: Int?) {
+        delay(6_000)
+        val now = lineMonitor.sims.dataSlot() ?: return
+        if (before == null || now == before || store.now.wantsSimsOff) return
+        val names = store.now.lineNames
+        problem = "Mobile data is on ${names[now]} now. It was on ${names[before]} before. You can change that " +
+            "on the phone's SIM page."
+    }
+
+    private fun afterSwitching(ui: HomeUi, switching: SimSwitcher.Status) {
+        if (switching == SimSwitcher.Status.Working) return
+        Status.refreshCalls(this)
+        // Not earlier, because the question would have covered the SIM page.
+        if (ui.callsOn && ui.callsNow == CallsNow.STOPPED) offerReminders()
     }
 
     // Apps
@@ -315,6 +369,7 @@ class MainActivity : ComponentActivity(), HomeActions {
         } else {
             store.update { copy(callsStopped = false) }
             Status.refreshCalls(this)
+            switchSimsOn()
         }
     }
 
@@ -332,9 +387,9 @@ class MainActivity : ComponentActivity(), HomeActions {
     /** Asks for whatever is still missing first; [stopCalls] follows once it is there. */
     private fun startStoppingCalls(mode: CallMode) {
         when {
-            mode == CallMode.SWITCHED_OFF && (store.now.plan == null || !seesPhone) -> {
+            mode == CallMode.SWITCHED_OFF && !(seesPhone && canPress) -> {
                 startAfterSetup = true
-                screen = Screen.OFF_SETUP
+                screen = Screen.SETUP
             }
             // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
             mode == CallMode.BUSY && !isCallerIdApp -> explain = Explain.BUSY
@@ -343,20 +398,21 @@ class MainActivity : ComponentActivity(), HomeActions {
     }
 
     private fun stopCalls(mode: CallMode) {
-        store.update {
-            copy(
-                callsStopped = true,
-                callMode = mode,
-                engaged = engaged || mode == CallMode.SWITCHED_OFF,
-            )
-        }
+        store.update { copy(callsStopped = true, callMode = mode) }
         Status.refreshCalls(this)
-        offerReminders()
+        when (mode) {
+            CallMode.BUSY -> switchSimsOn()
+            CallMode.SWITCHED_OFF -> simSwitcher.start(on = false, ::openSimPage)
+        }
+    }
+
+    /** Switches on again what the app had switched off, if anything. */
+    private fun switchSimsOn() {
+        if (store.now.simsOff.isEmpty() || !seesPhone || !canPress) simSwitcher.stop()
+        else simSwitcher.start(on = true, ::openSimPage)
     }
 
     override fun allowContacts() = request(askContacts, Manifest.permission.READ_CONTACTS)
-
-    override fun allowPhone() = request(askPhone, *LineMonitor.PERMISSIONS)
 
     override fun becomeCallerIdApp() {
         val roles = getSystemService(RoleManager::class.java)
@@ -371,76 +427,67 @@ class MainActivity : ComponentActivity(), HomeActions {
 
     override fun setUpSwitchedOff() {
         startAfterSetup = false
-        screen = Screen.OFF_SETUP
+        screen = Screen.SETUP
     }
 
     private fun leaveSetup() {
         startAfterSetup = false
+        beenToAccessibility = false
         screen = Screen.HOME
     }
 
-    private fun savePlan(plan: OffPlan) {
-        store.update { copy(plan = plan, keepDiverts = false) }
-        val start = startAfterSetup
+    /** Does what the user wanted in the first place as soon as Android allows it. */
+    private fun continueAfterSetup() {
+        if (screen != Screen.SETUP || !startAfterSetup || !seesPhone || !canPress) return
         leaveSetup()
-        if (start) stopCalls(CallMode.SWITCHED_OFF)
+        stopCalls(CallMode.SWITCHED_OFF)
     }
 
-    override fun dialCode(step: Step) {
+    private fun openAccessibility() {
+        beenToAccessibility = true
+        // Settings pages that understand this mark the app in the list.
+        val own = ComponentName(this, SimSwitchService::class.java).flattenToString()
+        val page = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            .putExtra(":settings:fragment_args_key", own)
+            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", own) })
+        if (!open(page)) open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    override fun switchSimsAgain() {
         problem = null
-        val line = lineMonitor.lines.value.firstOrNull { it.slot == step.slot }
-        val code = when (step) {
-            is Step.Divert -> DivertCodes.on(line?.jio == true, step.target)
-            is Step.RemoveDivert -> DivertCodes.off(line?.jio == true)
-            else -> return
-        }
-        if (line == null || !line.on || !lineMonitor.dial(line, code)) {
-            problem = "The code could not be dialled, because the ${step.name} SIM is not ready. " +
-                "Check that it is on, then try again."
-            return
-        }
-        store.update {
-            if (step is Step.Divert) {
-                copy(
-                    diverts = diverts + step.slot,
-                    confirmed = confirmed - step.slot,
-                    removing = removing - step.slot,
-                )
-            } else {
-                copy(removing = removing + step.slot, keepDiverts = false)
-            }
-        }
+        simSwitcher.start(on = !store.now.wantsSimsOff, ::openSimPage)
     }
 
-    /** Some phones do not report diverts to apps, so the user passes on what the phone said. */
-    override fun codeWorked(step: Step) = store.update {
-        copy(confirmed = if (step is Step.Divert) confirmed + step.slot else confirmed - step.slot)
+    override fun openSimPage() {
+        val page = Intent(Settings.ACTION_MANAGE_ALL_SIM_PROFILES_SETTINGS)
+        open(Intent(page).setPackage(SAMSUNG_SIM_PAGE)) || open(page) ||
+            open(Intent(Settings.ACTION_WIRELESS_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
     }
 
-    override fun leaveDivertOn() = store.update { copy(keepDiverts = true) }
-
-    override fun endKeptDivert() {
-        store.update { copy(keepDiverts = false, engaged = true) }
-        Status.refreshCalls(this)
+    private fun open(page: Intent): Boolean = try {
+        startActivity(page)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false // Not on this phone.
+    } catch (_: SecurityException) {
+        false // There, but closed to other apps.
     }
 
-    override fun openSimSettings() {
-        val pages = listOf(
-            Settings.ACTION_MANAGE_ALL_SIM_PROFILES_SETTINGS,
-            Settings.ACTION_WIRELESS_SETTINGS,
-            Settings.ACTION_SETTINGS,
-        )
-        for (page in pages) {
-            try {
-                startActivity(Intent(page))
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Not on this phone; the next one is more general.
-            } catch (_: SecurityException) {
-                // There, but closed to other apps.
-            }
-        }
+    /** What the SIM page looked like, for whoever repairs the app. */
+    override fun copyDetails() {
+        val trouble = (simSwitcher.status.value as? SimSwitcher.Status.Stuck)?.trouble ?: return
+        val text = "Sanjoy ingti sleep ${BuildConfig.VERSION_NAME}, ${Build.MANUFACTURER} ${Build.MODEL}, " +
+            "Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n${trouble.why}\n${trouble.page}"
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("SIM page", text))
     }
+
+    /** Android leaves pressing call to the user, as a protection against call forwarding scams. */
+    override fun dialEndOfDivert(name: String) {
+        val code = if (Carriers.isJio(name)) "*402" else "##21#"
+        open(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", code, null)))
+    }
+
+    override fun forgetOldDiverts() = store.update { copy(oldDiverts = emptySet()) }
 
     // Shared
 
@@ -513,5 +560,13 @@ class MainActivity : ComponentActivity(), HomeActions {
     private fun requestVpn() {
         val question = VpnService.prepare(this)
         if (question == null) cutApps() else askVpn.launch(question)
+    }
+
+    companion object {
+        /** Opens the app and lets calls in again. */
+        const val LET_CALLS_IN = "com.sanjoyingti.sleep.LET_CALLS_IN"
+
+        /** The app that holds the SIM page on Galaxy phones. */
+        private const val SAMSUNG_SIM_PAGE = "com.samsung.android.app.telephonyui"
     }
 }

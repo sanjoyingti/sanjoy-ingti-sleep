@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Sanjoy ingti sleep</string>
+    <string name="sim_switch_summary">Switches your SIMs off and on by itself</string>
+    <string name="sim_switch_description">When you stop phone calls with \"Switched off\", the app opens the phone\'s SIM page, presses the switch of each SIM and comes back. It uses this permission for nothing else, and it has no internet access.</string>
 </resources>

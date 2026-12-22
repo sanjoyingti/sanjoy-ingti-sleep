@@ -18,6 +18,7 @@ import threading
 import time
 import traceback
 import xml.etree.ElementTree as ET
+import zipfile
 
 PKG = "com.sanjoyingti.sleep"
 OUT = os.environ.get("OUT", "phone-test")
@@ -25,6 +26,7 @@ SDK = os.environ.get("ANDROID_HOME", "")
 SLOW = float(os.environ.get("SLOW", "1"))
 WEB_PORT, TICK_PORT = 8123, 8124
 WHATSAPP, MESSENGER = "com.whatsapp", "com.facebook.orca"
+SIM_PAGE = "com.samsung.android.app.telephonyui"
 
 results = []
 
@@ -145,6 +147,10 @@ def open_app():
     unfreeze()
 
 
+def in_front(name):
+    return name in sh("dumpsys activity activities | grep -m1 topResumedActivity")
+
+
 def screen_text():
     return " | ".join(filter(None, (n.get("text") for n in nodes())))
 
@@ -243,13 +249,37 @@ def wait_until(condition, timeout=20):
     return False
 
 
+def tools():
+    folder = f"{SDK}/build-tools/" + sorted(os.listdir(f"{SDK}/build-tools"))[-1]
+    platforms = [p for p in os.listdir(f"{SDK}/platforms") if os.path.exists(f"{SDK}/platforms/{p}/android.jar")]
+    return folder, f"{SDK}/platforms/{sorted(platforms)[-1]}/android.jar"
+
+
+def pack(folder, resources=None, code=None):
+    """Turns AndroidManifest.xml in this folder, and what goes with it, into a signed app."""
+    bin, jar = tools()
+    key = f"{OUT}/stand_in.jks"
+    if not os.path.exists(key):
+        subprocess.run(["keytool", "-genkeypair", "-keystore", key, "-storepass", "standin", "-keypass", "standin",
+                        "-alias", "a", "-keyalg", "RSA", "-dname", "CN=stand-in"], check=True, capture_output=True)
+    link = [f"{bin}/aapt2", "link", "-I", jar, "--manifest", f"{folder}/AndroidManifest.xml", "-o", f"{folder}/raw.apk"]
+    if resources:
+        subprocess.run([f"{bin}/aapt2", "compile", "--dir", resources, "-o", f"{folder}/res.zip"], check=True)
+        link.append(f"{folder}/res.zip")
+    subprocess.run(link, check=True)
+    if code:
+        with zipfile.ZipFile(f"{folder}/raw.apk", "a") as apk:
+            apk.write(code, "classes.dex")
+    subprocess.run([f"{bin}/zipalign", "-f", "4", f"{folder}/raw.apk", f"{folder}/app.apk"], check=True)
+    subprocess.run([f"{bin}/apksigner", "sign", "--ks", key, "--ks-pass", "pass:standin", f"{folder}/app.apk"],
+                   check=True, capture_output=True)
+    return f"{folder}/app.apk"
+
+
 def make_stand_in(pkg, label):
     """An empty app with the package name of a real one, so no real one has to be downloaded."""
     folder = f"{OUT}/tmp_{pkg}"
     os.makedirs(folder, exist_ok=True)
-    tools = f"{SDK}/build-tools/" + sorted(os.listdir(f"{SDK}/build-tools"))[-1]
-    platforms = [p for p in os.listdir(f"{SDK}/platforms") if os.path.exists(f"{SDK}/platforms/{p}/android.jar")]
-    jar = f"{SDK}/platforms/{sorted(platforms)[-1]}/android.jar"
     with open(f"{folder}/AndroidManifest.xml", "w") as f:
         f.write(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
@@ -260,16 +290,34 @@ def make_stand_in(pkg, label):
     </intent-filter></activity>
   </application>
 </manifest>""")
-    key = f"{OUT}/stand_in.jks"
-    if not os.path.exists(key):
-        subprocess.run(["keytool", "-genkeypair", "-keystore", key, "-storepass", "standin", "-keypass", "standin",
-                        "-alias", "a", "-keyalg", "RSA", "-dname", "CN=stand-in"], check=True, capture_output=True)
-    subprocess.run([f"{tools}/aapt2", "link", "-I", jar, "--manifest", f"{folder}/AndroidManifest.xml",
-                    "-o", f"{folder}/raw.apk"], check=True)
-    subprocess.run([f"{tools}/zipalign", "-f", "4", f"{folder}/raw.apk", f"{folder}/app.apk"], check=True)
-    subprocess.run([f"{tools}/apksigner", "sign", "--ks", key, "--ks-pass", "pass:standin", f"{folder}/app.apk"],
-                   check=True, capture_output=True)
-    return f"{folder}/app.apk"
+    return pack(folder)
+
+
+def make_sim_page():
+    """A copy of Samsung's SIM page, and the program that switches the virtual SIM. Returns both files."""
+    folder = f"{OUT}/tmp_{SIM_PAGE}"
+    os.makedirs(f"{folder}/res/values", exist_ok=True)
+    os.makedirs(f"{folder}/classes", exist_ok=True)
+    with open(f"{folder}/res/values/ids.xml", "w") as f:
+        f.write("<resources>" + "".join(f'<item type="id" name="{n}"/>' for n in ("simName", "plmn", "switch_widget"))
+                + "</resources>")
+    with open(f"{folder}/AndroidManifest.xml", "w") as f:
+        f.write(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{SIM_PAGE}">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+  <application android:label="SIM manager" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+    <activity android:name=".SimPageActivity" android:exported="true"><intent-filter>
+      <action android:name="android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS"/>
+      <category android:name="android.intent.category.DEFAULT"/>
+    </intent-filter></activity>
+  </application>
+</manifest>""")
+    bin, jar = tools()
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_page")
+    subprocess.run(["javac", "-nowarn", "--release", "11", "-cp", jar, "-d", f"{folder}/classes",
+                    *(os.path.join(here, name) for name in sorted(os.listdir(here)))], check=True)
+    classes = [os.path.join(at, name) for at, _, names in os.walk(f"{folder}/classes") for name in names]
+    subprocess.run([f"{bin}/d8", "--lib", jar, "--min-api", "29", "--output", folder, *classes], check=True)
+    return pack(folder, f"{folder}/res", f"{folder}/classes.dex"), f"{folder}/classes.dex"
 
 
 def install(apk):
@@ -299,6 +347,24 @@ def ring(number, seconds=8):
     adb("emu", "gsm", "cancel", number)
     pause(2)
     return rang, declined
+
+
+def sims():
+    """Android's own list of SIMs: (id, slot, on)."""
+    rows = sh("content query --uri content://telephony/siminfo --projection _id:sim_id:uicc_applications_enabled")
+    return [(int(i), int(slot), on == "1") for i, slot, on in
+            re.findall(r"_id=(\d+), sim_id=(-?\d+), uicc_applications_enabled=(\d)", rows)]
+
+
+def sim_is_on():
+    return any(on for _, _, on in sims())
+
+
+def film(name, seconds):
+    """Pictures of what happens by itself. Reading the screen would switch accessibility services off."""
+    for i in range(seconds):
+        shot(f"{name}_{i}")
+        pause(0.6)
 
 
 def knows_friend():
@@ -340,7 +406,14 @@ def prepare():
     for pkg in (PKG, WHATSAPP, MESSENGER):
         adb("uninstall", pkg)
     print("Android", sh("getprop ro.build.version.release"), "/ API", sh("getprop ro.build.version.sdk"))
-    check("the app installs", "Success" in install(sys.argv[1]))
+    if os.environ.get("OLD_APK"):
+        check("the version before installs", "Success" in install(os.environ["OLD_APK"]))
+        sh(f"am start -W -n {PKG}/.MainActivity")
+        pause(3)
+        check("this version installs over it", "Success" in install(sys.argv[1]))
+        print("  now installed:", sh(f"dumpsys package {PKG} | grep -m1 versionName"))
+    else:
+        check("the app installs", "Success" in install(sys.argv[1]))
     check("a stand-in for WhatsApp installs", "Success" in install(make_stand_in(WHATSAPP, "WhatsApp")))
     wants = sh(f"dumpsys package {PKG} | grep 'android.permission.INTERNET'")
     check("the app has no internet permission of its own", not wants, wants)
@@ -568,86 +641,150 @@ def calls_back():
     check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
 
 
-def press_call(code):
-    """Android opens the Phone app with the code typed in. Presses call and closes the answer."""
-    typed = wait_for(text=re.escape(code), timeout=15)
-    shot(f"18_phone_app_{'on' if code.startswith('**') else 'off'}")
-    check(f"the Phone app opens with {code} typed in", typed, screen_text()[:300])
-    if typed is None:
-        return
-    # Suggested contacts have a call button of their own; the green one is the lowest on the screen.
-    buttons = [n for n in nodes() if re.search("^(Call|dial)$", n.get("text") or n.get("content-desc") or "")]
-    x, y = centre(max(buttons, key=lambda n: centre(n)[1]))
-    sh(f"input tap {x} {y}")
-    pause(6)
-    shot(f"18_answer_{'on' if code.startswith('**') else 'off'}")
-    print("  the phone answers:", screen_text()[:300], flush=True)
-    for _ in range(3):
-        if not find(text="^OK$"):
-            break
-        tap(text="^OK$", scroll=False)
-        pause(2)
-
-
-@section("Switched off")
-def switched_off():
+@section("Setting up \"Switched off\"")
+def set_up():
     open_app()
     to_top()
     tap("mode_switched_off")
+    check("it says that the app does it by itself", wait_for(text="switches .* off by itself"), screen_text())
     shot("14_switched_off_not_set_up")
     tap("switch_calls")
     check("the setup page opens", wait_for("allow_phone"))
+    shot("15_setup")
     tap("allow_phone", scroll=False)
     wait_for(text="(?i)make and manage phone calls")
     shot("15_android_asks_phone")
     tap("permission_allow_button", scroll=False)
-    check("it asks for the number", wait_for("number"))
-    tap("number", scroll=False)
-    sh("input text 5550100200")
-    pause(1)
-    shot("16_setup_number")
-    if find("save_plan") is None:
-        sh("input keyevent BACK")
-    tap("save_plan")
-    check("the switch is on and the step is listed", wait_for(text="Pass .* calls to"), screen_text())
-    shot("17_step")
-
-    tap("divert_0")
-    press_call("**21*5550100200#")
-    open_app()
-    pause(2)
-    reported = "mCallForwarding=true" in sh("dumpsys telephony.registry")
-    print("  the phone reports the divert:", reported, flush=True)
-    shot("19_after_code")
-    if reported:
-        check("the step is ticked by itself", wait_for(text="calls go to", timeout=10), screen_text())
-    else:
-        check("the step waits for the user's word", wait_for("worked_0"), screen_text())
-        tap("worked_0")
-    check("the step is ticked", wait_for(text="calls go to"), screen_text())
-    check("the screen says calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
-    to_top()
-    shot("20_switched_off_done")
-
-    tap("switch_calls")
-    check("calls are not claimed to be back too early", wait_for(text="Calls are not back yet"), screen_text())
-    shot("21_coming_back")
-    tap("undivert_0")
-    press_call("##21#")
-    open_app()
-    pause(2)
-    if find("worked_0"):
-        tap("worked_0")
-    check("afterwards everyone can reach you", wait_for(text="Everyone can reach you", timeout=25), screen_text())
-
-
-@section("The SIM page")
-def sim_page():
-    out = sh("am start -W -a android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS")
-    check("Android has the SIM page the app opens", "Error" not in out, out)
-    pause(2)
-    shot("22_sim_page")
+    check("phone access is ticked", wait_for("allow_phone", gone=True))
+    tap("open_accessibility", scroll=False)
+    pause(3)
+    check("Android's accessibility page opens", in_front("com.android.settings"))
+    shot("15_accessibility")
     sh("input keyevent BACK")
+    pause(1.5)
+    check("back without it, the app explains the restricted setting", wait_for("open_app_info"), screen_text())
+    shot("15_setup_restricted")
+
+
+@section("Switched off, on Android's own SIM page")
+def switched_off():
+    print("  SIMs:", sims())
+    check("before: the SIM is on", sim_is_on())
+    service = f"{PKG}/{PKG}.calls.SimSwitchService"
+    sh(f"settings put secure enabled_accessibility_services {service}; settings put secure accessibility_enabled 1")
+    # From here on without reading the screen: that would switch the service off again.
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    film("16_going_off", 12)
+    check("once it is allowed, the SIM goes off by itself", wait_until(lambda: not sim_is_on(), 60), sims())
+    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 30))
+    pause(3)
+    check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
+    check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
+    if find("permission_allow_button"):
+        tap("permission_allow_button", scroll=False)
+    shot("17_switched_off")
+    check("the internet still works", reaches(uid("com.android.chrome")))
+    note = sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
+    check("a reminder says that the SIMs are off", "Your SIMs are switched off" in note, note)
+    print("  a call now: rang, declined =", ring(CALLER))
+
+    open_app()
+    to_top()
+    tap("switch_calls")
+    film("18_coming_back", 12)
+    check("the SIM comes back by itself", wait_until(sim_is_on, 90), sims())
+    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    shot("19_back")
+    note = sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
+    check("the reminder is gone", "SIM" not in note, note)
+    pause(10)
+    rang, declined = ring(CALLER)
+    check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
+
+
+def page_log():
+    return adb("logcat", "-d", "-s", "SimPage:*")
+
+
+def play_phone(todo, on, program):
+    """The copied SIM page only takes orders. This carries them out on the virtual SIM."""
+    agreed = wait_until(lambda: f"SIM 1 {todo}" in page_log(), 60)
+    if agreed:
+        sub = sims()[0][0]
+        print("  ", sh(f"CLASSPATH={program} app_process / SimPower {sub} {'true' if on else 'false'}"), sims())
+    return agreed
+
+
+@section("Switched off, on Samsung's SIM page")
+def samsung():
+    app, program = make_sim_page()
+    check("the copy of Samsung's SIM page installs", "Success" in install(app))
+    adb("push", program, "/data/local/tmp/sim_power.dex")
+    program = "/data/local/tmp/sim_power.dex"
+    adb("logcat", "-c")
+    open_app()
+    to_top()
+    tap("switch_calls")
+    film("20_samsung_off", 6)
+    check("it presses the switch of SIM 1 and says yes", play_phone("off", False, program), page_log())
+    check("the app comes back by itself", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    pause(2)
+    check("the screen says that the SIM is off", wait_for(text="The .* SIM is off"), screen_text())
+    shot("21_samsung_off")
+
+    # This time with the button on the reminder.
+    sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {PKG}/.MainActivity")
+    film("22_samsung_on", 6)
+    check("the button on the reminder switches it on again", play_phone("on", True, program), page_log())
+    check("the app comes back again", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    log = page_log()
+    check("nothing else on the page was touched", "WRONG" not in log and "SIM 2" not in log, log)
+
+    # A page on which the SIM never changes, to see what the app says then.
+    open_app()
+    to_top()
+    tap("switch_calls")
+    pause(75)
+    check("the app comes back when it does not work", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 60))
+    check("it says that the SIM is still on", wait_for(text="The .* SIM is still on"), screen_text())
+    check("it offers to try again", wait_for("sims_again"))
+    check("it says why", wait_for(text="did not change in time"), screen_text())
+    shot("23_stuck")
+    adb("uninstall", SIM_PAGE)
+    to_top()
+    tap("switch_calls")
+    check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+
+
+@section("Coming from version 1.0 with a divert")
+def old_divert():
+    sh(f"am force-stop {PKG}")
+    old = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <set name="diverts"><string>0</string></set><set name="confirmed" /><set name="removing" />
+    <set name="lineNames"><string>0:T-Mobile</string></set>
+    <string name="planTarget">5550100200</string><int name="planOffSlot" value="-1" />
+    <string name="callMode">SWITCHED_OFF</string><boolean name="callsStopped" value="true" />
+    <boolean name="engaged" value="true" /><boolean name="keepDiverts" value="false" />
+    <boolean name="askedNotifications" value="true" /><boolean name="appsCut" value="false" />
+</map>"""
+    with open(f"{OUT}/old.xml", "w") as f:
+        f.write(old)
+    adb("push", f"{OUT}/old.xml", "/data/local/tmp/old.xml")
+    file = f"/data/data/{PKG}/shared_prefs/sleep.xml"
+    sh(f"cat /data/local/tmp/old.xml > {file}")  # Keeps the owner and the label of the file.
+    open_app()
+    check("nothing is switched on any more", not is_on("switch_calls"), screen_text())
+    check("the app says that calls are still passed on", wait_for("end_divert"), screen_text())
+    shot("24_old_divert")
+    tap("end_divert")
+    check("the Phone app opens with the code that ends it", wait_for(text=re.escape("##21#")), screen_text()[:300])
+    shot("24_phone_app")
+    open_app()
+    tap("divert_ended")
+    check("after that it is not mentioned again", wait_for("end_divert", gone=True))
 
 
 @section("Turning the phone, dark mode, large text")
@@ -698,9 +835,9 @@ def pictures():
     if len(sys.argv) < 3:
         return
     check("the debug build installs", "Success" in install(sys.argv[2]))
-    scenes = ("home both_busy contacts_ring role_lost second_profile off_no_plan off_ready off_steps off_sent "
-              "off_busy_meanwhile off_done wrong_sim off_kept coming_back coming_back_divert coming_back_word "
-              "coming_back_kept setup_two setup_known setup_one setup_no_access").split()
+    scenes = ("home both_busy contacts_ring role_lost second_profile off_not_set_up off_ready off_working off_done "
+              "off_stuck off_busy_meanwhile back_working back_stuck back_not_allowed back_done sims_unknown "
+              "old_divert setup setup_second setup_restricted setup_ready").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
         pause(1.6)
@@ -727,7 +864,7 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             switched_off, sim_page, shapes, takeover, pictures, crashes]
+             set_up, switched_off, samsung, shapes, takeover, old_divert, pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):

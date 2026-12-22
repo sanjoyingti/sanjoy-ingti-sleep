@@ -5,24 +5,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.sanjoyingti.sleep.calls.Line
-import com.sanjoyingti.sleep.calls.Step
 import com.sanjoyingti.sleep.calls.Steps
+import com.sanjoyingti.sleep.calls.Trouble
+import com.sanjoyingti.sleep.calls.Why
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.CallsNow
 import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
-import com.sanjoyingti.sleep.ui.OffSetupScreen
 import com.sanjoyingti.sleep.ui.Quietness
+import com.sanjoyingti.sleep.ui.SetupScreen
 import com.sanjoyingti.sleep.ui.SleepTheme
 import com.sanjoyingti.sleep.ui.quietness
 
-/** `am start -n com.sanjoyingti.sleep.debug/com.sanjoyingti.sleep.PreviewActivity --es scene off_steps` */
+/** `am start -n com.sanjoyingti.sleep.debug/com.sanjoyingti.sleep.PreviewActivity --es scene off_working` */
 class PreviewActivity : ComponentActivity() {
-
-    private val plan = OffPlan(offSlot = 0, target = "9876543210")
-    private fun jio(on: Boolean = true) = Line(0, if (on) 1 else -1, "Jio", true, on, null)
-    private fun airtel(diverted: Boolean? = false) = Line(1, 2, "Airtel", false, true, diverted)
 
     private val base = HomeUi(
         appsOn = false,
@@ -33,32 +30,35 @@ class PreviewActivity : ComponentActivity() {
         mode = CallMode.BUSY,
         lineNames = mapOf(0 to "Jio", 1 to "Airtel"),
         callsNow = CallsNow.RINGING,
-        plan = null,
-        steps = emptyList(),
-        comingBack = false,
-        needsPhoneAccess = false,
         seesContacts = true,
         isCallerIdApp = true,
-        keepsDivert = false,
-        wrongSim = null,
+        canSwitchSims = true,
+        steps = emptyList(),
+        comingBack = false,
+        trouble = null,
+        oldDiverts = emptyList(),
         problem = null,
     )
 
-    private fun going(lines: List<Line>, state: State) = base.copy(
+    private fun sims(jio: Boolean, airtel: Boolean) = listOf(Line(0, "Jio", jio), Line(1, "Airtel", airtel))
+
+    private fun off(jio: Boolean, airtel: Boolean, working: Boolean) = base.copy(
         appsOn = true,
         appsSettled = true,
         callsOn = true,
         mode = CallMode.SWITCHED_OFF,
-        plan = plan,
-        steps = Steps.goingOff(plan, lines, state),
-    ).let { ui -> if (ui.steps.all(Step::done)) ui.copy(callsNow = CallsNow.STOPPED) else ui }
+        steps = Steps.switchingOff(sims(jio, airtel), working),
+        callsNow = if (jio || airtel) CallsNow.RINGING else CallsNow.STOPPED,
+    )
 
-    private fun back(jio: Line, state: State) = base.copy(
+    private fun back(jio: Boolean, airtel: Boolean, working: Boolean) = base.copy(
         mode = CallMode.SWITCHED_OFF,
-        plan = plan,
         comingBack = true,
-        steps = Steps.comingBack(plan, listOf(jio, airtel(true)), state),
-    ).let { ui -> if (Steps.ringsAlready(ui.steps)) ui else ui.copy(callsNow = CallsNow.NOT_BACK) }
+        steps = Steps.switchingOn(State(simsOff = listOf(0, 1)), sims(jio, airtel), working),
+        callsNow = if (jio && airtel) CallsNow.RINGING else CallsNow.NOT_BACK,
+    )
+
+    private fun trouble(slot: Int, why: Why) = Trouble(slot, why, "100-200 a page")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,15 +67,14 @@ class PreviewActivity : ComponentActivity() {
         setContent {
             if (scene.startsWith("setup")) {
                 SleepTheme(Quietness.NONE) {
-                    OffSetupScreen(
-                        hasAccess = scene != "setup_no_access",
-                        lines = if (scene == "setup_one") listOf(airtel()) else listOf(jio(), airtel()),
-                        plan = null,
-                        indian = true,
-                        numberOf = { if (scene == "setup_known") "9876543210" else null },
+                    SetupScreen(
+                        seesPhone = scene != "setup",
+                        canPress = scene == "setup_ready",
+                        cameBackWithout = scene == "setup_restricted",
                         onAllowPhone = {},
+                        onOpenAccessibility = {},
+                        onOpenAppInfo = {},
                         onBack = {},
-                        onSave = {},
                     )
                 }
             } else {
@@ -91,18 +90,19 @@ class PreviewActivity : ComponentActivity() {
         "contacts_ring" -> base.copy(callsOn = true, seesContacts = false, callsNow = CallsNow.CONTACTS_RING)
         "role_lost" -> base.copy(callsOn = true, isCallerIdApp = false)
         "second_profile" -> base.copy(appsOn = true, appsSettled = true, secondProfile = true)
-        "off_no_plan" -> base.copy(mode = CallMode.SWITCHED_OFF)
-        "off_ready" -> base.copy(mode = CallMode.SWITCHED_OFF, plan = plan)
-        "off_steps" -> going(listOf(jio(), airtel()), State())
-        "off_sent" -> going(listOf(jio(), airtel()), State(diverts = setOf(1)))
-        "off_busy_meanwhile" -> going(listOf(jio(), airtel()), State(diverts = setOf(1))).copy(callsNow = CallsNow.STOPPED)
-        "off_done" -> going(listOf(jio(false), airtel(true)), State(diverts = setOf(1)))
-        "wrong_sim" -> going(listOf(jio().copy(diverted = true), airtel()), State(diverts = setOf(1))).copy(wrongSim = "Jio")
-        "off_kept" -> base.copy(mode = CallMode.SWITCHED_OFF, plan = plan, keepsDivert = true)
-        "coming_back" -> back(jio(false), State(diverts = setOf(1)))
-        "coming_back_divert" -> back(jio(), State(diverts = setOf(1)))
-        "coming_back_word" -> back(jio(), State(diverts = setOf(1), confirmed = setOf(1), removing = setOf(1)))
-        "coming_back_kept" -> back(jio(), State(diverts = setOf(1), keepDiverts = true))
+        "off_not_set_up" -> base.copy(mode = CallMode.SWITCHED_OFF, canSwitchSims = false)
+        "off_ready" -> base.copy(mode = CallMode.SWITCHED_OFF)
+        "off_working" -> off(jio = true, airtel = false, working = true)
+        "off_done" -> off(jio = false, airtel = false, working = false)
+        "off_stuck" -> off(jio = true, airtel = false, working = false).copy(trouble = trouble(0, Why.NO_SWITCH))
+        "off_busy_meanwhile" -> off(jio = true, airtel = true, working = false)
+            .copy(trouble = trouble(1, Why.NO_CHANGE), callsNow = CallsNow.STOPPED)
+        "back_working" -> back(jio = true, airtel = false, working = true)
+        "back_stuck" -> back(jio = false, airtel = false, working = false).copy(trouble = trouble(0, Why.NO_PAGE))
+        "back_not_allowed" -> back(jio = false, airtel = false, working = false).copy(canSwitchSims = false)
+        "back_done" -> back(jio = true, airtel = true, working = false)
+        "sims_unknown" -> off(jio = true, airtel = true, working = false).copy(steps = emptyList(), canSwitchSims = false)
+        "old_divert" -> base.copy(mode = CallMode.SWITCHED_OFF, oldDiverts = listOf("Airtel"))
         else -> base
     }
 
@@ -113,12 +113,11 @@ class PreviewActivity : ComponentActivity() {
         override fun setMode(mode: CallMode) = Unit
         override fun setUpSwitchedOff() = Unit
         override fun allowContacts() = Unit
-        override fun allowPhone() = Unit
         override fun becomeCallerIdApp() = Unit
-        override fun dialCode(step: Step) = Unit
-        override fun codeWorked(step: Step) = Unit
-        override fun leaveDivertOn() = Unit
-        override fun endKeptDivert() = Unit
-        override fun openSimSettings() = Unit
+        override fun switchSimsAgain() = Unit
+        override fun openSimPage() = Unit
+        override fun copyDetails() = Unit
+        override fun dialEndOfDivert(name: String) = Unit
+        override fun forgetOldDiverts() = Unit
     }
 }

@@ -1,0 +1,113 @@
+package com.samsung.android.app.telephonyui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+/**
+ * Behaves like the SIM manager of a Galaxy S25 Ultra: the same rows, names and questions. It only
+ * writes to the log what it was told to do; the test then switches the virtual phone's SIM.
+ */
+public class SimPageActivity extends Activity {
+
+    private static final boolean[] ON = {true, true};
+
+    private final Switch[] switches = new Switch[2];
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout list = column();
+        list.setPadding(dp(16), dp(96), dp(16), dp(48));
+        list.addView(text("SIM manager", 22, null));
+        list.addView(text("SIM cards", 14, null));
+        list.addView(sim(0, "SIM 1", "T-Mobile"));
+        list.addView(sim(1, "SIM 2", "airtel"));
+        list.addView(text("Preferred SIMs", 14, null));
+        for (String job : new String[] {"Calls", "Messages", "Mobile data"}) {
+            LinearLayout row = column();
+            row.setPadding(0, dp(12), 0, dp(12));
+            row.addView(text(job, 18, null));
+            row.addView(text("SIM 1", 14, null));
+            list.addView(row);
+        }
+        Switch data = new Switch(this);
+        data.setOnClickListener(v -> Log.i("SimPage", "WRONG data switching"));
+        list.addView(row(text("Data switching and backup calling", 18, null), data, "WRONG data page"));
+        ScrollView page = new ScrollView(this);
+        page.addView(list);
+        setContentView(page);
+    }
+
+    private View sim(int slot, String name, String network) {
+        LinearLayout names = column();
+        names.addView(text(name, 18, "simName"));
+        names.addView(text(network, 14, "plmn"));
+        Switch toggle = new Switch(this);
+        toggle.setId(id("switch_widget"));
+        toggle.setChecked(ON[slot]);
+        toggle.setOnClickListener(v -> ask(slot));
+        switches[slot] = toggle;
+        return row(names, toggle, "WRONG details of SIM " + (slot + 1));
+    }
+
+    private void ask(int slot) {
+        // The switch only moves once the question is answered.
+        switches[slot].setChecked(ON[slot]);
+        String todo = ON[slot] ? "off" : "on";
+        new AlertDialog.Builder(this)
+            .setTitle("Turn " + todo + " SIM " + (slot + 1) + "?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Turn " + todo, (dialog, which) -> change(slot, todo))
+            .show();
+    }
+
+    private void change(int slot, String todo) {
+        Log.i("SimPage", "SIM " + (slot + 1) + " " + todo);
+        for (Switch s : switches) s.setEnabled(false);
+        switches[slot].postDelayed(() -> {
+            ON[slot] = !ON[slot];
+            switches[slot].setChecked(ON[slot]);
+            for (Switch s : switches) s.setEnabled(true);
+        }, 3000);
+    }
+
+    private View row(View left, View right, String whenOpened) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(16), 0, dp(16));
+        row.setOnClickListener(v -> Log.i("SimPage", whenOpened));
+        row.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(right);
+        return row;
+    }
+
+    private LinearLayout column() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        return column;
+    }
+
+    private TextView text(String text, int size, String id) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        if (id != null) view.setId(id(id));
+        return view;
+    }
+
+    private int id(String name) {
+        return getResources().getIdentifier(name, "id", getPackageName());
+    }
+
+    private int dp(int size) {
+        return Math.round(size * getResources().getDisplayMetrics().density);
+    }
+}

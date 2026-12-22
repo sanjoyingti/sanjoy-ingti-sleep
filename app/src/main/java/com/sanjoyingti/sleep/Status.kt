@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.sanjoyingti.sleep.apps.CutoffService
+import com.sanjoyingti.sleep.calls.Sims
 
 /** The quiet reminders in the notification shade while something is switched on. */
 object Status {
@@ -47,20 +48,21 @@ object Status {
     fun refreshCalls(context: Context) {
         val state = context.store.now
         val notification = when {
-            state.callsStopped && state.callMode == CallMode.BUSY ->
-                base(context, "Phone calls are stopped", "Callers hear that you're busy.").apply {
-                    // "Switched off" has steps on the screen to undo, so only "Busy" gets a button here.
-                    if (!state.engaged) {
-                        addAction(action(context, "Let calls in", NotificationActions.CALLS_ON))
-                    }
+            state.wantsSimsOff ->
+                // Null means the app may not look, so nothing is claimed then.
+                if (Sims(context).slotsOn()?.isEmpty() == true) {
+                    base(context, "Your SIMs are switched off", "No calls and no SMS until you switch them on again.")
+                        .addAction(Notification.Action.Builder(null, "Switch them on", simsOn(context)).build())
+                } else {
+                    base(context, "Stop phone calls is on", "A SIM is still on. Open the app to finish.")
                 }
 
-            // Whether the steps are done is only known while the app is open, so this does not claim it.
-            state.callsStopped ->
-                base(context, "Stop phone calls is on", "Callers hear \"switched off\" once its steps are done.")
+            state.simsOff.isNotEmpty() ->
+                base(context, "A SIM is still switched off", "Open the app to switch it on again.")
 
-            state.engaged ->
-                base(context, "Phone calls are not fully back yet", "Open the app to finish.")
+            state.callsStopped ->
+                base(context, "Phone calls are stopped", "Callers hear that you're busy.")
+                    .addAction(action(context, "Let calls in", NotificationActions.CALLS_ON))
 
             else -> {
                 manager(context).cancel(CALLS_ID)
@@ -89,6 +91,16 @@ object Status {
         context,
         0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** The SIM switches are pressed on the screen, so this one has to go through the app itself. */
+    private fun simsOn(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        1,
+        Intent(context, MainActivity::class.java)
+            .setAction(MainActivity.LET_CALLS_IN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE,
     )
 

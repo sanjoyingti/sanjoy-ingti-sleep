@@ -19,10 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.sanjoyingti.sleep.CallMode
-import com.sanjoyingti.sleep.OffPlan
-import com.sanjoyingti.sleep.calls.Carriers
-import com.sanjoyingti.sleep.calls.PhoneNumbers
-import com.sanjoyingti.sleep.calls.Step
+import com.sanjoyingti.sleep.calls.SimStep
+import com.sanjoyingti.sleep.calls.Trouble
+import com.sanjoyingti.sleep.calls.Why
 
 /** Which apps keep internet and which lose it, in words the screen can use. */
 data class AppSummary(
@@ -40,7 +39,7 @@ enum class CallsNow {
     CONTACTS_RING,
     STOPPED,
 
-    /** Switched back on, but a SIM is still off or its calls are still passed on. */
+    /** Switched back on, but a SIM is still off. */
     NOT_BACK,
 }
 
@@ -57,16 +56,19 @@ data class HomeUi(
     /** SIM slot to name. */
     val lineNames: Map<Int, String>,
     val callsNow: CallsNow,
-    val plan: OffPlan?,
-    val steps: List<Step>,
-    val comingBack: Boolean,
-    val needsPhoneAccess: Boolean,
     val seesContacts: Boolean,
     val isCallerIdApp: Boolean,
-    /** The divert was left on, so calls to one SIM always go to the other. */
-    val keepsDivert: Boolean,
-    /** The code probably went out on this SIM instead of the other one. */
-    val wrongSim: String?,
+
+    /** The app may switch SIMs by itself. */
+    val canSwitchSims: Boolean,
+    val steps: List<SimStep>,
+    /** Calls are wanted again, and the app had switched SIMs off. */
+    val comingBack: Boolean,
+    /** Why the last try to switch a SIM did not work. */
+    val trouble: Trouble?,
+
+    /** SIMs that version 1.0 made pass their calls on, and maybe still do. */
+    val oldDiverts: List<String>,
     val problem: String?,
 )
 
@@ -77,13 +79,12 @@ interface HomeActions {
     fun setMode(mode: CallMode)
     fun setUpSwitchedOff()
     fun allowContacts()
-    fun allowPhone()
     fun becomeCallerIdApp()
-    fun dialCode(step: Step)
-    fun codeWorked(step: Step)
-    fun leaveDivertOn()
-    fun endKeptDivert()
-    fun openSimSettings()
+    fun switchSimsAgain()
+    fun openSimPage()
+    fun copyDetails()
+    fun dialEndOfDivert(name: String)
+    fun forgetOldDiverts()
 }
 
 @Composable
@@ -110,9 +111,11 @@ fun HomeScreen(ui: HomeUi, actions: HomeActions) {
 
 private val HomeUi.appsCut: Boolean get() = appsOn && appsSettled
 
-/** Every step is done, so the network itself tells callers that the phone is switched off. */
-private val HomeUi.saysSwitchedOff: Boolean
-    get() = callsOn && mode == CallMode.SWITCHED_OFF && steps.isNotEmpty() && steps.all { it.done }
+private val HomeUi.simsUnderWay: Boolean get() = steps.any { it.underWay && !it.done }
+
+/** The SIMs matter now, but the app may not look at them. */
+private val HomeUi.simsUnknown: Boolean
+    get() = steps.isEmpty() && (comingBack || callsOn && mode == CallMode.SWITCHED_OFF)
 
 fun HomeUi.quietness(): Quietness = when {
     appsCut && callsNow == CallsNow.STOPPED -> Quietness.FULLY
@@ -133,11 +136,14 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
         if (appsCut) "Apps are cut off, and other callers hear that you're busy."
         else "Other callers hear that you're busy."
 
-    CallsNow.NOT_BACK -> "Calls are not back yet" to
-        if (appsCut) "Finish the steps below. Apps are still cut off."
-        else "Finish the steps below to get them."
+    CallsNow.NOT_BACK -> when {
+        simsUnderWay -> "Switching your SIMs on" to "This can take a minute."
+        appsCut -> "Calls are not back yet" to "Finish below to get them. Apps are still cut off."
+        else -> "Calls are not back yet" to "Finish below to get them."
+    }
 
     CallsNow.RINGING -> when {
+        callsOn && simsUnderWay -> "Switching your SIMs off" to "This can take a minute."
         appsCut && callsOn -> "Apps are cut off" to "Phone calls still ring until you finish below."
         appsCut -> "Apps are cut off" to "Phone calls still ring."
         callsOn -> "Phone calls still ring" to "Finish below to stop them."
@@ -185,6 +191,7 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
             .fillMaxWidth()
             .padding(horizontal = 24.dp),
     ) {
+        ui.oldDiverts.forEach { OldDivert(it, actions) }
         Quiet("Callers hear")
         ModeChoice(ui.mode, actions::setMode)
         Spacer(Modifier.height(12.dp))
@@ -193,16 +200,31 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
             CallMode.BUSY -> BusyText(ui, actions)
             CallMode.SWITCHED_OFF -> SwitchedOffText(ui, actions)
         }
-        if (ui.problem != null) Warning(ui.problem)
-        if (ui.needsPhoneAccess) {
+        if (ui.simsUnknown) {
             Warning(
-                "The app can no longer see your SIMs, so it does not know if they are on.",
-                "Allow phone access",
-                "fix_phone",
-                actions::allowPhone,
+                "The app may no longer see your SIMs, so it does not know if they are on.",
+                "Allow it again",
+                "set_up_off",
+                actions::setUpSwitchedOff,
             )
         }
-        if (ui.steps.isNotEmpty()) StepList(ui, actions)
+        if (ui.steps.isNotEmpty()) Sims(ui, actions)
+        if (ui.problem != null) Warning(ui.problem)
+    }
+}
+
+/** Version 1.0 passed calls on. The network keeps doing that until it is told to stop. */
+@Composable
+private fun OldDivert(name: String, actions: HomeActions) {
+    Column(Modifier.padding(bottom = 14.dp)) {
+        Warning(
+            "The old version made $name pass its calls on to another number. To end that, open the " +
+                "Phone app with the code typed in and press call with the $name SIM.",
+        )
+        Actions {
+            MainButton("Open Phone app", "end_divert") { actions.dialEndOfDivert(name) }
+            LinkButton("It's ended", "divert_ended", actions::forgetOldDiverts)
+        }
     }
 }
 
@@ -263,142 +285,78 @@ private fun BusyText(ui: HomeUi, actions: HomeActions) {
 @Composable
 private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
     when {
-        ui.plan == null -> {
-            Quiet("The network says this itself when a SIM is off. Wi-Fi keeps working, without flight mode.")
-            LinkButton("Set it up", "set_up_off", actions::setUpSwitchedOff)
+        ui.comingBack || ui.simsUnknown -> Unit
+
+        !ui.callsOn -> {
+            val sims = ui.lineNames.values.toList().inWords().ifEmpty { "your SIMs" }
+            Quiet(
+                "The app switches $sims off by itself, and callers hear that the phone is switched off. " +
+                    "Wi-Fi keeps working, without flight mode. Meanwhile you can't make calls or get SMS.",
+            )
+            if (!ui.canSwitchSims) LinkButton("Set it up once", "set_up_off", actions::setUpSwitchedOff)
         }
 
-        ui.saysSwitchedOff -> Quiet("Callers hear that the phone is switched off. Wi-Fi keeps working.")
-
-        ui.callsOn && ui.callsNow == CallsNow.STOPPED -> Quiet(
-            "Finish these and callers hear that the phone is switched off. Until then they hear that you're busy.",
+        ui.steps.all { it.done } -> Quiet(
+            "Callers hear that the phone is switched off. Wi-Fi keeps working. You can't make calls or " +
+                "get SMS until you turn this off.",
         )
 
-        ui.callsOn -> Quiet("Finish these and callers hear that the phone is switched off.")
+        ui.simsUnderWay -> Quiet("The app presses the switches on the SIM page. Please don't touch the screen.")
 
-        ui.comingBack -> Unit
-
-        ui.keepsDivert -> {
-            Quiet(ui.keptInWords())
-            LinkButton("Stop passing calls on", "end_divert", actions::endKeptDivert)
-        }
-
-        else -> {
-            Quiet(ui.planInWords())
-            LinkButton("Change how it works", "set_up_off", actions::setUpSwitchedOff)
-        }
+        ui.callsNow == CallsNow.STOPPED -> Quiet("Until every SIM is off, callers hear that you're busy.")
     }
 }
 
+/** Every SIM on its way off or on, and what to do when one is left. */
 @Composable
-private fun StepList(ui: HomeUi, actions: HomeActions) {
-    if (ui.comingBack) {
-        Quiet(
-            if (ui.callsNow == CallsNow.NOT_BACK) "Do these to get your calls back."
-            else "Your calls ring again. One thing is left:",
-            Modifier.padding(top = 2.dp),
-        )
+private fun Sims(ui: HomeUi, actions: HomeActions) {
+    for (step in ui.steps) {
+        StepRow(step.line.slot + 1, step.inWords(), detail = null, done = step.done, underWay = step.underWay)
     }
-    if (ui.wrongSim != null) {
-        Warning(
-            "${ui.wrongSim} is passing its calls on too, so the code probably went out on the wrong SIM. " +
-                "Dial ##21# with the ${ui.wrongSim} SIM to undo that, then dial the code below with the other SIM.",
-        )
+    if (ui.simsUnderWay || ui.steps.all { it.done }) return
+
+    if (!ui.canSwitchSims) {
+        Warning("The app may no longer switch SIMs by itself. Allow it again, or do it by hand on the SIM page.")
+    } else if (ui.trouble != null) {
+        Warning(ui.trouble.inWords(ui.lineNames, ui.comingBack))
     }
-    ui.steps.forEachIndexed { index, step ->
-        val number = index + 1
-        when (step) {
-            is Step.Divert -> StepRow(
-                number,
-                title = if (step.done) "${step.name} calls go to ${PhoneNumbers.pretty(step.target)}"
-                else "Pass ${step.name} calls to ${PhoneNumbers.pretty(step.target)}",
-                detail = when {
-                    step.done -> null
-                    step.sent -> "Tap It worked if the phone said that call forwarding is on. If it failed, " +
-                        "turn mobile data on for a moment and dial again."
-                    else -> ui.howToDial(step.name)
-                },
-                done = step.done,
-            ) {
-                MainButton(if (step.sent) "Dial again" else "Dial the code", "divert_${step.slot}") {
-                    actions.dialCode(step)
-                }
-                if (step.sent) {
-                    LinkButton("It worked", "worked_${step.slot}") { actions.codeWorked(step) }
-                }
-            }
-
-            is Step.TurnSimOff -> StepRow(
-                number,
-                title = if (step.done) "The ${step.name} SIM is off" else "Turn the ${step.name} SIM off",
-                detail = if (step.done) null
-                else "On the next screen switch off ${step.name} only, and leave the other SIM on.",
-                done = step.done,
-            ) { MainButton("Open SIM settings", "sim_off", onClick = actions::openSimSettings) }
-
-            is Step.TurnSimOn -> StepRow(
-                number,
-                title = if (step.done) "The ${step.name} SIM is on" else "Turn the ${step.name} SIM on",
-                detail = if (step.done) null
-                else "If ${step.name} was your mobile data SIM, check that it is picked again.",
-                done = step.done,
-            ) { MainButton("Open SIM settings", "sim_on", onClick = actions::openSimSettings) }
-
-            is Step.RemoveDivert -> StepRow(
-                number,
-                title = when {
-                    step.kept -> "${step.name} calls keep going to ${step.into}"
-                    step.done -> "${step.name} calls come in directly again"
-                    else -> "Stop passing ${step.name} calls on"
-                },
-                detail = when {
-                    step.done -> null
-                    step.sent && step.needsWord ->
-                        "Tap It worked if the phone said that call forwarding is off. If it failed, " +
-                            "turn mobile data on for a moment and dial again."
-                    step.sent -> "Waiting for the phone to report it. If it failed, turn mobile data on " +
-                        "for a moment and dial again."
-                    step.into != null -> "Or leave it on: ${step.name} calls then ring on ${step.into}, and next " +
-                        "time you only turn ${step.into} off. Your plan may count them as calls you make."
-                    else -> ui.howToDial(step.name)
-                },
-                done = step.done,
-            ) {
-                MainButton(if (step.sent) "Dial again" else "Dial the code", "undivert_${step.slot}") {
-                    actions.dialCode(step)
-                }
-                if (step.sent && step.needsWord) {
-                    LinkButton("It worked", "worked_${step.slot}") { actions.codeWorked(step) }
-                } else if (step.into != null) {
-                    LinkButton("Leave it on", "leave_divert", actions::leaveDivertOn)
-                }
-            }
+    Actions {
+        if (ui.canSwitchSims) MainButton("Try again", "sims_again", onClick = actions::switchSimsAgain)
+        else MainButton("Allow it", "set_up_off", onClick = actions::setUpSwitchedOff)
+        LinkButton("Open SIM page", "open_sims", actions::openSimPage)
+        if (ui.canSwitchSims && !ui.trouble?.page.isNullOrEmpty()) {
+            LinkButton("Copy details", "copy_details", actions::copyDetails)
         }
     }
 }
 
-/** Android only types network codes into the Phone app; pressing call is left to the user. */
-private fun HomeUi.howToDial(name: String): String = when {
-    Carriers.isJio(name) -> "The phone calls $name's code. Wait until $name confirms it."
-    lineNames.size > 1 -> "The Phone app opens with $name's code typed in. Press call with the $name SIM. " +
-        "If it does not let you pick, set $name for calls in SIM settings first."
-    else -> "The Phone app opens with $name's code typed in. Press call."
+private fun SimStep.inWords(): String {
+    val sim = "the ${line.name} SIM"
+    return when {
+        done -> "The ${line.name} SIM is ${if (turnOn) "on" else "off"}"
+        underWay -> "Switching $sim ${if (turnOn) "on" else "off"}"
+        else -> "The ${line.name} SIM is still ${if (turnOn) "off" else "on"}"
+    }
 }
 
-private fun HomeUi.keptInWords(): String {
-    val off = lineNames[plan?.offSlot] ?: "the other SIM"
-    val on = lineNames.filterKeys { it != plan?.offSlot }.values.firstOrNull() ?: "One SIM"
-    return "$on calls always go to $off now, so only $off has to be turned off. Wi-Fi keeps working, " +
-        "without flight mode."
-}
+private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): String {
+    val sim = names[slot]?.let { "the $it SIM" } ?: "the SIM"
+    return when (why) {
+        Why.NO_SERVICE ->
+            "Android has not started the app's accessibility service. Switch it off and on again in the " +
+                "accessibility settings, then try again."
 
-private fun HomeUi.planInWords(): String {
-    val plan = plan ?: return ""
-    val target = PhoneNumbers.pretty(plan.target)
-    if (plan.offSlot == null) return "Your calls are passed on to $target, which has to stay switched off."
-    val off = lineNames[plan.offSlot] ?: "One SIM"
-    val on = lineNames.filterKeys { it != plan.offSlot }.values.firstOrNull() ?: "the other SIM"
-    return "$off is turned off and $on passes its calls to it. Wi-Fi keeps working, without flight mode."
+        // Two people with a Galaxy S21 had this after both SIMs were off, and this helped them.
+        Why.NO_PAGE -> if (comingBack) {
+            "The phone's SIM page did not open. If it keeps closing, restart the phone. If that does not " +
+                "help, clear the data of the app called Call settings in the phone's app list."
+        } else {
+            "The phone's SIM page did not open."
+        }
+
+        Why.NO_SWITCH -> "The app did not find the switch of $sim on the SIM page."
+        Why.NO_CHANGE -> "The switch was pressed, but $sim did not change in time."
+    }
 }
 
 private fun AppSummary.lostInWords(): String {

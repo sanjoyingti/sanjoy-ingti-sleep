@@ -23,10 +23,8 @@
     <!-- "Busy": Android hides calls from saved contacts unless the app may read contacts -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
-    <!-- "Switched off": see which SIM is on, and dial the network's divert code -->
+    <!-- "Switched off": see which SIMs are on -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
 
     <application
         android:name=".SleepApp"
@@ -74,6 +72,18 @@
             <intent-filter>
                 <action android:name="android.telecom.CallScreeningService" />
             </intent-filter>
+        </service>
+
+        <service
+            android:name=".calls.SimSwitchService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/sim_switch_service" />
         </service>
 
         <receiver

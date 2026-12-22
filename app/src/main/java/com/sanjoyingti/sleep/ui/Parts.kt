@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -112,14 +113,15 @@ fun Divide() {
     )
 }
 
-/** One thing to do, in order. The number turns into a tick when the phone reports it done. */
+/** A numbered line. The number turns into a tick when the phone reports it done. */
 @Composable
 fun StepRow(
     number: Int,
     title: String,
     detail: String?,
     done: Boolean,
-    actions: @Composable () -> Unit = {},
+    underWay: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     Row(Modifier.padding(top = 14.dp)) {
@@ -127,8 +129,11 @@ fun StepRow(
             Modifier
                 .size(28.dp)
                 .then(
-                    if (done) Modifier.background(palette.accent, CircleShape)
-                    else Modifier.border(1.5.dp, palette.quiet, CircleShape),
+                    when {
+                        done -> Modifier.background(palette.accent, CircleShape)
+                        underWay -> Modifier
+                        else -> Modifier.border(1.5.dp, palette.quiet, CircleShape)
+                    },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -140,6 +145,7 @@ fun StepRow(
                     modifier = Modifier.size(18.dp),
                 )
             } else {
+                if (underWay) CircularProgressIndicator(Modifier.size(28.dp), palette.accent, 2.5.dp, palette.line)
                 Text("$number", style = Type.small, color = palette.text)
             }
         }
@@ -151,15 +157,19 @@ fun StepRow(
         ) {
             Text(title, style = Type.strong, color = palette.text)
             if (detail != null) Quiet(detail, Modifier.padding(top = 2.dp))
-            if (!done) {
-                FlowRow(
-                    Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) { actions() }
-            }
+            if (!done && actions != null) Actions(actions)
         }
     }
+}
+
+/** Buttons next to each other, or below each other when the text is large. */
+@Composable
+fun Actions(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) { content() }
 }
 
 @Composable

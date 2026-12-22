@@ -1,5 +1,7 @@
 package com.sanjoyingti.sleep
 
+import com.sanjoyingti.sleep.calls.Line
+import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.CallsNow
 import com.sanjoyingti.sleep.ui.HomeUi
@@ -21,14 +23,13 @@ class SummaryTest {
         mode = CallMode.BUSY,
         lineNames = emptyMap(),
         callsNow = now,
-        plan = null,
-        steps = emptyList(),
-        comingBack = false,
-        needsPhoneAccess = false,
         seesContacts = true,
         isCallerIdApp = true,
-        keepsDivert = false,
-        wrongSim = null,
+        canSwitchSims = true,
+        steps = emptyList(),
+        comingBack = false,
+        trouble = null,
+        oldDiverts = emptyList(),
         problem = null,
     )
 
@@ -56,5 +57,13 @@ class SummaryTest {
         val ui = ui(apps = true, switch = false, now = CallsNow.RINGING).copy(appsSettled = false)
         assertEquals(Quietness.NONE, ui.quietness())
         assertEquals("Everyone can reach you", ui.summary().first)
+    }
+
+    @Test
+    fun `while SIMs are being switched it does not claim to be done`() {
+        val steps = Steps.switchingOff(listOf(Line(0, "Jio", on = true)), underWay = true)
+        val ui = ui(apps = true, switch = true, now = CallsNow.RINGING).copy(mode = CallMode.SWITCHED_OFF, steps = steps)
+        assertEquals("Switching your SIMs off", ui.summary().first)
+        assertEquals("Calls are not back yet", ui.copy(callsNow = CallsNow.NOT_BACK, steps = emptyList()).summary().first)
     }
 }
