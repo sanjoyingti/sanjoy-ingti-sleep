@@ -267,16 +267,19 @@ class MainActivity : ComponentActivity(), HomeActions {
             needsPhoneAccess = (wantsOff || comingBack) && !seesPhone,
             seesContacts = seesContacts,
             isCallerIdApp = isCallerIdApp,
+            keepsDivert = state.keepDiverts && state.diverts.isNotEmpty() && !state.engaged,
+            wrongSim = state.plan?.let { Steps.wrongSim(it, lines, state) }?.name,
             problem = problem,
         )
     }
 
-    /** Forgets about the diverts once every line is back to normal. */
+    /** Finishes once every line is back to normal, and forgets the diverts unless they stay on. */
     private suspend fun settle(ui: HomeUi) {
         if (!ui.comingBack || ui.steps.isEmpty() || !ui.steps.all { it.done }) return
         delay(1_800) // Long enough to see the last tick.
         store.update {
-            copy(engaged = false, diverts = emptySet(), confirmed = emptySet(), removing = emptySet())
+            if (keepDiverts) copy(engaged = false, removing = emptySet())
+            else copy(engaged = false, diverts = emptySet(), confirmed = emptySet(), removing = emptySet())
         }
         Status.refreshCalls(this)
     }
@@ -308,7 +311,6 @@ class MainActivity : ComponentActivity(), HomeActions {
             startStoppingCalls(store.now.callMode)
         } else {
             store.update { copy(callsStopped = false) }
-            sendNextCode()
             Status.refreshCalls(this)
         }
     }
@@ -344,7 +346,6 @@ class MainActivity : ComponentActivity(), HomeActions {
                 engaged = engaged || mode == CallMode.SWITCHED_OFF,
             )
         }
-        sendNextCode()
         Status.refreshCalls(this)
         offerReminders()
     }
@@ -375,32 +376,13 @@ class MainActivity : ComponentActivity(), HomeActions {
     }
 
     private fun savePlan(plan: OffPlan) {
-        store.update { copy(plan = plan) }
+        store.update { copy(plan = plan, keepDiverts = false) }
         val start = startAfterSetup
         leaveSetup()
         if (start) stopCalls(CallMode.SWITCHED_OFF)
     }
 
-    /**
-     * The switch does everything the app can do by itself, so the first code goes out right away.
-     * The phone handles one code at a time; a second one has its own button.
-     */
-    private fun sendNextCode() {
-        val state = store.now
-        val plan = state.plan ?: return
-        if (!state.engaged || !seesPhone) return
-        lineMonitor.refresh()
-        val lines = lineMonitor.lines.value
-        val wantsOff = state.callsStopped && state.callMode == CallMode.SWITCHED_OFF
-        val next = if (wantsOff) {
-            Steps.goingOff(plan, lines, state).firstOrNull { it is Step.Divert && !it.sent }
-        } else {
-            Steps.comingBack(plan, lines, state).firstOrNull { it is Step.RemoveDivert && !it.sent }
-        }
-        if (next != null) sendCode(next)
-    }
-
-    override fun sendCode(step: Step) {
+    override fun dialCode(step: Step) {
         problem = null
         val line = lineMonitor.lines.value.firstOrNull { it.slot == step.slot }
         val code = when (step) {
@@ -409,7 +391,7 @@ class MainActivity : ComponentActivity(), HomeActions {
             else -> return
         }
         if (line == null || !line.on || !lineMonitor.dial(line, code)) {
-            problem = "The code was not sent, because the ${step.name} SIM is not ready. " +
+            problem = "The code could not be dialled, because the ${step.name} SIM is not ready. " +
                 "Check that it is on, then try again."
             return
         }
@@ -421,12 +403,22 @@ class MainActivity : ComponentActivity(), HomeActions {
                     removing = removing - step.slot,
                 )
             } else {
-                copy(removing = removing + step.slot, confirmed = confirmed - step.slot)
+                copy(removing = removing + step.slot, keepDiverts = false)
             }
         }
     }
 
-    override fun codeWorked(step: Step) = store.update { copy(confirmed = confirmed + step.slot) }
+    /** Some phones do not report diverts to apps, so the user passes on what the phone said. */
+    override fun codeWorked(step: Step) = store.update {
+        copy(confirmed = if (step is Step.Divert) confirmed + step.slot else confirmed - step.slot)
+    }
+
+    override fun leaveDivertOn() = store.update { copy(keepDiverts = true) }
+
+    override fun endKeptDivert() {
+        store.update { copy(keepDiverts = false, engaged = true) }
+        Status.refreshCalls(this)
+    }
 
     override fun openSimSettings() {
         val pages = listOf(

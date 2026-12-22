@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.sanjoyingti.sleep.CallMode
 import com.sanjoyingti.sleep.OffPlan
+import com.sanjoyingti.sleep.calls.Carriers
 import com.sanjoyingti.sleep.calls.PhoneNumbers
 import com.sanjoyingti.sleep.calls.Step
 
@@ -62,6 +63,10 @@ data class HomeUi(
     val needsPhoneAccess: Boolean,
     val seesContacts: Boolean,
     val isCallerIdApp: Boolean,
+    /** The divert was left on, so calls to one SIM always go to the other. */
+    val keepsDivert: Boolean,
+    /** The code went out on this SIM instead of the other one. */
+    val wrongSim: String?,
     val problem: String?,
 )
 
@@ -74,8 +79,10 @@ interface HomeActions {
     fun allowContacts()
     fun allowPhone()
     fun becomeCallerIdApp()
-    fun sendCode(step: Step)
+    fun dialCode(step: Step)
     fun codeWorked(step: Step)
+    fun leaveDivertOn()
+    fun endKeptDivert()
     fun openSimSettings()
 }
 
@@ -271,6 +278,11 @@ private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
 
         ui.comingBack -> Unit
 
+        ui.keepsDivert -> {
+            Quiet(ui.keptInWords())
+            LinkButton("Stop passing calls on", "end_divert", actions::endKeptDivert)
+        }
+
         else -> {
             Quiet(ui.planInWords())
             LinkButton("Change how it works", "set_up_off", actions::setUpSwitchedOff)
@@ -283,6 +295,12 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     if (ui.comingBack) {
         Quiet("Do these to get your calls back.", Modifier.padding(top = 2.dp))
     }
+    if (ui.wrongSim != null) {
+        Warning(
+            "The code went out on ${ui.wrongSim}. Dial ##21# with the ${ui.wrongSim} SIM to undo that, " +
+                "then dial the code below with the other SIM.",
+        )
+    }
     ui.steps.forEachIndexed { index, step ->
         val number = index + 1
         when (step) {
@@ -292,14 +310,14 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
                 else "Pass ${step.name} calls to ${PhoneNumbers.pretty(step.target)}",
                 detail = when {
                     step.done -> null
-                    step.sent -> "The code was sent. If the phone said call forwarding is on, tap It worked. " +
-                        "If it failed, turn mobile data on for a moment and send it again."
-                    else -> "The phone dials ${step.name}'s code for you."
+                    step.sent -> "Tap It worked if the phone said that call forwarding is on. If it failed, " +
+                        "turn mobile data on for a moment and dial again."
+                    else -> ui.howToDial(step.name)
                 },
                 done = step.done,
             ) {
-                MainButton(if (step.sent) "Send again" else "Send the code", "divert_${step.slot}") {
-                    actions.sendCode(step)
+                MainButton(if (step.sent) "Dial again" else "Dial the code", "divert_${step.slot}") {
+                    actions.dialCode(step)
                 }
                 if (step.sent) {
                     LinkButton("It worked", "worked_${step.slot}") { actions.codeWorked(step) }
@@ -314,23 +332,6 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
                 done = step.done,
             ) { MainButton("Open SIM settings", "sim_off", onClick = actions::openSimSettings) }
 
-            is Step.RemoveDivert -> StepRow(
-                number,
-                title = if (step.done) "${step.name} calls come to this phone again"
-                else "Stop passing ${step.name} calls on",
-                detail = when {
-                    step.done -> null
-                    step.sent -> "The code was sent. If it failed, turn mobile data on for a moment and " +
-                        "send it again."
-                    else -> "The phone dials ${step.name}'s code for you."
-                },
-                done = step.done,
-            ) {
-                MainButton(if (step.sent) "Send again" else "Send the code", "undivert_${step.slot}") {
-                    actions.sendCode(step)
-                }
-            }
-
             is Step.TurnSimOn -> StepRow(
                 number,
                 title = if (step.done) "The ${step.name} SIM is on" else "Turn the ${step.name} SIM on",
@@ -338,8 +339,53 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
                 else "If ${step.name} was your mobile data SIM, check that it is picked again.",
                 done = step.done,
             ) { MainButton("Open SIM settings", "sim_on", onClick = actions::openSimSettings) }
+
+            is Step.RemoveDivert -> StepRow(
+                number,
+                title = when {
+                    step.kept -> "${step.name} calls keep going to ${step.into}"
+                    step.done -> "${step.name} calls come in directly again"
+                    else -> "Stop passing ${step.name} calls on"
+                },
+                detail = when {
+                    step.done -> null
+                    step.sent && step.needsWord ->
+                        "Tap It worked if the phone said that call forwarding is off. If it failed, " +
+                            "turn mobile data on for a moment and dial again."
+                    step.sent -> "Waiting for the phone to report it. If it failed, turn mobile data on " +
+                        "for a moment and dial again."
+                    step.into != null -> "Or leave it on: ${step.name} calls then ring on ${step.into}, and next " +
+                        "time you only turn ${step.into} off. Your plan may count them as calls you make."
+                    else -> ui.howToDial(step.name)
+                },
+                done = step.done,
+            ) {
+                MainButton(if (step.sent) "Dial again" else "Dial the code", "undivert_${step.slot}") {
+                    actions.dialCode(step)
+                }
+                if (step.sent && step.needsWord) {
+                    LinkButton("It worked", "worked_${step.slot}") { actions.codeWorked(step) }
+                } else if (step.into != null) {
+                    LinkButton("Leave it on", "leave_divert", actions::leaveDivertOn)
+                }
+            }
         }
     }
+}
+
+/** Android only types network codes into the Phone app; pressing call is left to the user. */
+private fun HomeUi.howToDial(name: String): String = when {
+    Carriers.isJio(name) -> "The phone calls $name's code. Wait until $name confirms it."
+    lineNames.size > 1 -> "The Phone app opens with $name's code typed in. Press call with the $name SIM. " +
+        "If it does not let you pick, set $name for calls in SIM settings first."
+    else -> "The Phone app opens with $name's code typed in. Press call."
+}
+
+private fun HomeUi.keptInWords(): String {
+    val off = lineNames[plan?.offSlot] ?: "the other SIM"
+    val on = lineNames.filterKeys { it != plan?.offSlot }.values.firstOrNull() ?: "One SIM"
+    return "$on calls always go to $off now, so only $off has to be turned off. Wi-Fi keeps working, " +
+        "without flight mode."
 }
 
 private fun HomeUi.planInWords(): String {

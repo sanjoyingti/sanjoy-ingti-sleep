@@ -124,15 +124,54 @@ class StepsTest {
     fun `coming back lists only what was changed`() {
         assertEquals(1, Steps.comingBack(plan, listOf(jio(true), airtel(false)), State()).size)
         val steps = Steps.comingBack(plan, listOf(jio(false), airtel(true)), State(diverts = setOf(1)))
-        assertEquals(2, steps.size)
+        assertTrue(steps[0] is Step.TurnSimOn && steps[0].name == "Jio")
+        assertTrue(steps[1] is Step.RemoveDivert && steps[1].name == "Airtel")
         assertTrue(steps.none { it.done })
     }
 
     @Test
-    fun `coming back waits until the network reports the divert gone`() {
+    fun `coming back waits until the phone reports the divert gone`() {
         val state = State(diverts = setOf(1), removing = setOf(1))
-        assertFalse(Steps.comingBack(plan, listOf(jio(true), airtel(true)), state)[0].done)
+        assertFalse(Steps.comingBack(plan, listOf(jio(true), airtel(true)), state)[1].done)
         assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(false)), state).all { it.done })
+    }
+
+    @Test
+    fun `a phone that does not report diverts needs the user's word both ways`() {
+        val on = State(diverts = setOf(1), confirmed = setOf(1))
+        assertTrue(Steps.goingOff(plan, listOf(jio(false), airtel(null)), on).all { it.done })
+        val dialled = on.copy(removing = setOf(1))
+        assertFalse(Steps.comingBack(plan, listOf(jio(true), airtel(null)), dialled)[1].done)
+        val told = dialled.copy(confirmed = emptySet())
+        assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(null)), told).all { it.done })
+    }
+
+    @Test
+    fun `a divert that stays on is done both ways`() {
+        val kept = State(diverts = setOf(1), keepDiverts = true)
+        assertTrue(Steps.comingBack(plan, listOf(jio(true), airtel(true)), kept).all { it.done })
+        assertFalse(Steps.comingBack(plan, listOf(jio(false), airtel(true)), kept).all { it.done })
+        val next = Steps.goingOff(plan, listOf(jio(true), airtel(true)), kept)
+        assertEquals(listOf("Jio"), next.filterNot { it.done }.map { it.name })
+    }
+
+    @Test
+    fun `a divert to a number outside this phone can never be left on`() {
+        val outside = OffPlan(offSlot = null, target = "9876543210")
+        val state = State(diverts = setOf(1), keepDiverts = true)
+        val step = Steps.comingBack(outside, listOf(jio(true), airtel(true)), state).single() as Step.RemoveDivert
+        assertNull(step.into)
+        assertFalse(step.kept)
+        assertFalse(step.done)
+    }
+
+    @Test
+    fun `a code that went out on the wrong SIM is noticed`() {
+        val sent = State(diverts = setOf(1))
+        val jioDiverted = jio(true).copy(diverted = true)
+        assertEquals("Jio", Steps.wrongSim(plan, listOf(jioDiverted, airtel(false)), sent)?.name)
+        assertNull(Steps.wrongSim(plan, listOf(jio(true), airtel(true)), sent))
+        assertNull(Steps.wrongSim(plan, listOf(jioDiverted, airtel(false)), State()))
     }
 
     @Test

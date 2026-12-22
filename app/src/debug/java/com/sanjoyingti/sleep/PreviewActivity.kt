@@ -39,6 +39,8 @@ class PreviewActivity : ComponentActivity() {
         needsPhoneAccess = false,
         seesContacts = true,
         isCallerIdApp = true,
+        keepsDivert = false,
+        wrongSim = null,
         problem = null,
     )
 
@@ -50,6 +52,14 @@ class PreviewActivity : ComponentActivity() {
         plan = plan,
         steps = Steps.goingOff(plan, lines, state),
     ).let { ui -> if (ui.steps.all(Step::done)) ui.copy(callsNow = CallsNow.STOPPED) else ui }
+
+    private fun back(jio: Line, state: State) = base.copy(
+        mode = CallMode.SWITCHED_OFF,
+        plan = plan,
+        comingBack = true,
+        callsNow = CallsNow.NOT_BACK,
+        steps = Steps.comingBack(plan, listOf(jio, airtel(true)), state),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,13 +98,12 @@ class PreviewActivity : ComponentActivity() {
         "off_sent" -> going(listOf(jio(), airtel()), State(diverts = setOf(1)))
         "off_busy_meanwhile" -> going(listOf(jio(), airtel()), State(diverts = setOf(1))).copy(callsNow = CallsNow.STOPPED)
         "off_done" -> going(listOf(jio(false), airtel(true)), State(diverts = setOf(1)))
-        "coming_back" -> base.copy(
-            mode = CallMode.SWITCHED_OFF,
-            plan = plan,
-            comingBack = true,
-            callsNow = CallsNow.NOT_BACK,
-            steps = Steps.comingBack(plan, listOf(jio(false), airtel(true)), State(diverts = setOf(1))),
-        )
+        "wrong_sim" -> going(listOf(jio().copy(diverted = true), airtel()), State(diverts = setOf(1))).copy(wrongSim = "Jio")
+        "off_kept" -> base.copy(mode = CallMode.SWITCHED_OFF, plan = plan, keepsDivert = true)
+        "coming_back" -> back(jio(false), State(diverts = setOf(1)))
+        "coming_back_divert" -> back(jio(), State(diverts = setOf(1)))
+        "coming_back_word" -> back(jio(), State(diverts = setOf(1), confirmed = setOf(1), removing = setOf(1)))
+        "coming_back_kept" -> back(jio(), State(diverts = setOf(1), keepDiverts = true))
         else -> base
     }
 
@@ -107,8 +116,10 @@ class PreviewActivity : ComponentActivity() {
         override fun allowContacts() = Unit
         override fun allowPhone() = Unit
         override fun becomeCallerIdApp() = Unit
-        override fun sendCode(step: Step) = Unit
+        override fun dialCode(step: Step) = Unit
         override fun codeWorked(step: Step) = Unit
+        override fun leaveDivertOn() = Unit
+        override fun endKeptDivert() = Unit
         override fun openSimSettings() = Unit
     }
 }

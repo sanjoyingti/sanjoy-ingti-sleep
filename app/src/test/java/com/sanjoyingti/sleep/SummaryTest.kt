@@ -27,6 +27,8 @@ class SummaryTest {
         needsPhoneAccess = false,
         seesContacts = true,
         isCallerIdApp = true,
+        keepsDivert = false,
+        wrongSim = null,
         problem = null,
     )
 

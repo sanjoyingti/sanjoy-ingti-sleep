@@ -30,12 +30,17 @@ data class State(
     val plan: OffPlan? = null,
     /** "Switched off" was started and the lines are not yet back to normal. */
     val engaged: Boolean = false,
-    /** Slots a divert code was sent for and not taken back yet. */
+    /** Slots a divert code was dialled for and not taken back yet. */
     val diverts: Set<Int> = emptySet(),
     /** Slots where the user told us the phone confirmed the divert. */
     val confirmed: Set<Int> = emptySet(),
-    /** Slots the "remove divert" code was sent for. */
+    /** Slots the code that ends the divert was dialled for. */
     val removing: Set<Int> = emptySet(),
+    /**
+     * The divert stays on while calls are back to normal. Both SIMs are in this phone, so passed-on
+     * calls still ring here, and next time only the other SIM has to be turned off.
+     */
+    val keepDiverts: Boolean = false,
     /** Names of the SIMs seen so far, so a SIM that is off can still be named. */
     val lineNames: Map<Int, String> = emptyMap(),
 
@@ -73,6 +78,7 @@ class Store(context: Context) {
         diverts = slots("diverts"),
         confirmed = slots("confirmed"),
         removing = slots("removing"),
+        keepDiverts = prefs.getBoolean("keepDiverts", false),
         lineNames = prefs.getStringSet("lineNames", emptySet()).orEmpty()
             .mapNotNull { entry ->
                 val slot = entry.substringBefore(':').toIntOrNull() ?: return@mapNotNull null
@@ -97,6 +103,7 @@ class Store(context: Context) {
         putStringSet("diverts", s.diverts.map(Int::toString).toSet())
         putStringSet("confirmed", s.confirmed.map(Int::toString).toSet())
         putStringSet("removing", s.removing.map(Int::toString).toSet())
+        putBoolean("keepDiverts", s.keepDiverts)
         putStringSet("lineNames", s.lineNames.map { (slot, name) -> "$slot:$name" }.toSet())
         putBoolean("askedNotifications", s.askedNotifications)
     }

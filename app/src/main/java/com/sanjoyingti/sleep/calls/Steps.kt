@@ -21,7 +21,7 @@ sealed interface Step {
     val name: String
     val done: Boolean
 
-    /** @property sent the code went out, but the network has not confirmed it yet. */
+    /** @property sent the code was dialled, but the phone has not reported the divert yet. */
     data class Divert(
         override val slot: Int,
         override val name: String,
@@ -30,10 +30,19 @@ sealed interface Step {
         override val done: Boolean,
     ) : Step
 
+    /**
+     * @property into the SIM in this phone that gets the calls, or null when they go elsewhere.
+     * Only then can the divert be left on without missing calls.
+     * @property kept the user chose to leave the divert on.
+     * @property needsWord this phone does not report diverts, so only the user can tell.
+     */
     data class RemoveDivert(
         override val slot: Int,
         override val name: String,
+        val into: String?,
         val sent: Boolean,
+        val kept: Boolean,
+        val needsWord: Boolean,
         override val done: Boolean,
     ) : Step
 
@@ -71,20 +80,37 @@ object Steps {
         return diverts + simOff
     }
 
-    /** Everything needed before calls come in as normal again. */
+    /**
+     * Everything needed before calls come in as normal again. The SIM comes first: once it is on,
+     * passed-on calls ring on this phone too, and what is left is only tidying up.
+     */
     fun comingBack(plan: OffPlan, lines: List<Line>, state: State): List<Step> {
+        val offLine = lines.firstOrNull { it.slot == plan.offSlot }
+        val simOn = listOfNotNull(offLine).map { line ->
+            Step.TurnSimOn(line.slot, line.name, done = line.on)
+        }
         val diverts = lines.filter { it.slot in state.diverts }.map { line ->
             val sent = line.slot in state.removing
+            val needsWord = line.slot in state.confirmed
+            val kept = state.keepDiverts && offLine != null
             Step.RemoveDivert(
                 slot = line.slot,
                 name = line.name,
+                into = offLine?.name,
                 sent = sent,
-                done = sent && line.diverted != true,
+                kept = kept,
+                needsWord = needsWord,
+                done = kept || sent && line.diverted != true && !needsWord,
             )
         }
-        val simOn = lines.filter { it.slot == plan.offSlot }.map { line ->
-            Step.TurnSimOn(line.slot, line.name, done = line.on)
-        }
-        return diverts + simOn
+        return simOn + diverts
     }
+
+    /**
+     * The SIM that should be off is passing its calls on. That happens when the phone dialled the
+     * code with the wrong SIM.
+     */
+    fun wrongSim(plan: OffPlan, lines: List<Line>, state: State): Line? =
+        lines.firstOrNull { it.slot == plan.offSlot && it.diverted == true }
+            .takeIf { state.diverts.isNotEmpty() }
 }

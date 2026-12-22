@@ -303,29 +303,20 @@ def ring(number, seconds=8):
 
 def knows_friend():
     """Whether Android itself would recognise the friend's number when it calls."""
-    found = sh(f"content query --uri content://com.android.contacts/phone_lookup/{FRIEND} --projection display_name")
-    print("  the phone knows", FRIEND, "as:", found, flush=True)
+    found = sh(f"content query --uri content://com.android.contacts/phone_lookup_enterprise/{FRIEND}")
+    print("  the phone knows", FRIEND, "as:", found[:300], flush=True)
     return "Friend" in found
 
 
 def add_friend():
-    base = "content insert --uri content://com.android.contacts"
-    sh(f"{base}/raw_contacts --bind account_type:n: --bind account_name:n:")
-    row = re.findall(r"_id=(\d+)", sh("content query --uri content://com.android.contacts/raw_contacts --projection _id"))
-    if row:
-        sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/name "
-           "--bind data1:s:Friend")
-        sh(f"{base}/data --bind raw_contact_id:i:{row[-1]} --bind mimetype:s:vnd.android.cursor.item/phone_v2 "
-           f"--bind data1:s:{FRIEND} --bind data2:i:2")
-    if wait_until(knows_friend, 8):
-        return True
-    # Newer versions only take contacts from the Contacts app, so type it in there.
+    """Saves a contact the way a person does, in the Contacts app."""
     sh("am start -W -a android.intent.action.INSERT -t vnd.android.cursor.dir/contact "
        f"-e name Friend -e phone {FRIEND}")
     pause(4)
-    for _ in range(4):
-        shot("contact_editor")
-        button = find(text="^(Save|Skip|Got it|Not now|No thanks|Device only|Device|OK|Done)$")
+    for turn in range(6):
+        unfreeze()
+        shot(f"contact_editor_{turn}")
+        button = find(text="^(Save|Skip|Got it|Not now|No thanks|Don.t allow|Device only|Device|OK|Done)$")
         if button is None:
             break
         x, y = centre(button)
@@ -577,6 +568,24 @@ def calls_back():
     check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
 
 
+def press_call(code):
+    """Android opens the Phone app with the code typed in. Presses call and closes the answer."""
+    typed = wait_for(text=re.escape(code), timeout=15)
+    shot(f"18_phone_app_{'on' if code.startswith('**') else 'off'}")
+    check(f"the Phone app opens with {code} typed in", typed, screen_text()[:300])
+    if typed is None:
+        return
+    tap(text="^Call$|^dial$", scroll=False)
+    pause(6)
+    shot(f"18_answer_{'on' if code.startswith('**') else 'off'}")
+    print("  the phone answers:", screen_text()[:300], flush=True)
+    for _ in range(3):
+        if not find(text="^OK$"):
+            break
+        tap(text="^OK$", scroll=False)
+        pause(2)
+
+
 @section("Switched off")
 def switched_off():
     open_app()
@@ -590,28 +599,27 @@ def switched_off():
     shot("15_android_asks_phone")
     tap("permission_allow_button", scroll=False)
     check("it asks for the number", wait_for("number"))
-    shot("16_setup_one_sim")
     tap("number", scroll=False)
     sh("input text 5550100200")
     pause(1)
-    shot("17_setup_number")
+    shot("16_setup_number")
     if find("save_plan") is None:
         sh("input keyevent BACK")
     tap("save_plan")
-    pause(6)
-    shot("18_code_sent")
-    print("after the code:", screen_text()[:600])
-    print("top:", sh("dumpsys activity activities | grep -m1 topResumedActivity"))
-    for _ in range(3):
-        if find(text="^OK$"):
-            tap(text="^OK$", scroll=False)
-            pause(2)
+    check("the switch is on and the step is listed", wait_for(text="Pass .* calls to"), screen_text())
+    shot("17_step")
+
+    tap("divert_0")
+    press_call("**21*5550100200#")
     open_app()
     pause(2)
+    reported = "mCallForwarding=true" in sh("dumpsys telephony.registry")
+    print("  the phone reports the divert:", reported, flush=True)
     shot("19_after_code")
-    check("the switch is on", is_on("switch_calls"))
-    print("forwarding:", sh("dumpsys telephony.registry | grep -i 'mCallForwarding' | head -3"))
-    if find("worked_0"):
+    if reported:
+        check("the step is ticked by itself", wait_for(text="calls go to", timeout=10), screen_text())
+    else:
+        check("the step waits for the user's word", wait_for("worked_0"), screen_text())
         tap("worked_0")
     check("the step is ticked", wait_for(text="calls go to"), screen_text())
     check("the screen says calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
@@ -619,14 +627,14 @@ def switched_off():
     shot("20_switched_off_done")
 
     tap("switch_calls")
-    pause(6)
-    for _ in range(3):
-        if find(text="^OK$"):
-            tap(text="^OK$", scroll=False)
-            pause(2)
-    open_app()
+    check("calls are not claimed to be back too early", wait_for(text="Calls are not back yet"), screen_text())
     shot("21_coming_back")
-    print("coming back:", screen_text()[:600])
+    tap("undivert_0")
+    press_call("##21#")
+    open_app()
+    pause(2)
+    if find("worked_0"):
+        tap("worked_0")
     check("afterwards everyone can reach you", wait_for(text="Everyone can reach you", timeout=25), screen_text())
 
 
@@ -688,7 +696,8 @@ def pictures():
         return
     check("the debug build installs", "Success" in install(sys.argv[2]))
     scenes = ("home both_busy contacts_ring role_lost second_profile off_no_plan off_ready off_steps off_sent "
-              "off_busy_meanwhile off_done coming_back setup_two setup_known setup_one setup_no_access").split()
+              "off_busy_meanwhile off_done wrong_sim off_kept coming_back coming_back_divert coming_back_word "
+              "coming_back_kept setup_two setup_known setup_one setup_no_access").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
         pause(1.6)

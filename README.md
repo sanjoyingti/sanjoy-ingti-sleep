@@ -25,9 +25,11 @@ the caller ID and spam app, and may see your contacts, because Android otherwise
 saved contacts through.
 
 **Switched off** is said by the network, not by the phone, so a normal app cannot switch it on alone.
-With two SIMs, one SIM passes its calls to the other (the app dials the network's code) and you turn
-that other SIM off on Android's SIM page. Never turn both SIMs off: on some Galaxy phones the SIM
-page stopped opening afterwards.
+With two SIMs, one SIM passes its calls to the other, and you turn that other SIM off on Android's SIM
+page. For the first part the app opens the Phone app with the network's code typed in; Android leaves
+pressing *call* to you, as a protection against call forwarding scams. The divert can stay on, and then
+only the SIM has to be switched next time. Never turn both SIMs off: on some Galaxy phones the SIM page
+stopped opening afterwards.
 
 ## Limits
 
