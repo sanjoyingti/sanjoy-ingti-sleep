@@ -62,7 +62,7 @@ class SimSwitcher(private val context: Context) : SimPhone {
         val slots = if (on) context.store.now.simsOff else rememberWhatIsOn()
         if (slots.isEmpty()) return null
 
-        val banner = Banner(service, "Switching your SIMs ${if (on) "on" else "off"}, please wait")
+        val banner = Banner(service, "Switching your SIMs ${if (on) "on" else "off"}…")
         val trouble = try {
             withContext(Dispatchers.Main) {
                 banner.show()
