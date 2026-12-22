@@ -2,6 +2,8 @@
 # Creates a virtual phone with the size of a Galaxy S25 Ultra and waits until it has started.
 # usage: ci/start_phone.sh <system image name, e.g. android-36>
 set -e
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
 SM="$ANDROID_HOME/cmdline-tools/latest/bin"
 IMAGE="system-images;$1;google_apis;x86_64"
 
@@ -11,7 +13,7 @@ yes | "$SM/sdkmanager" --licenses > /dev/null 2>&1 || true
 echo no | "$SM/avdmanager" create avd --force --name phone --package "$IMAGE" --device pixel_7 > /tmp/avd.log 2>&1 \
   || { cat /tmp/avd.log; exit 1; }
 
-CONFIG="${ANDROID_AVD_HOME:-$HOME/.android/avd}/phone.avd/config.ini"
+CONFIG="$ANDROID_AVD_HOME/phone.avd/config.ini"
 sed -i '/^hw.lcd\.\(width\|height\|density\)/d;/^hw.ramSize/d;/^disk.dataPartition.size/d;/^hw.keyboard/d' "$CONFIG"
 printf 'hw.lcd.width=1080\nhw.lcd.height=2340\nhw.lcd.density=420\nhw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CONFIG"
 

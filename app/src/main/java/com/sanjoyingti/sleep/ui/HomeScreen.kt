@@ -292,7 +292,8 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
                 else "Pass ${step.name} calls to ${PhoneNumbers.pretty(step.target)}",
                 detail = when {
                     step.done -> null
-                    step.sent -> "The code was sent. If the phone said call forwarding is on, tap It worked."
+                    step.sent -> "The code was sent. If the phone said call forwarding is on, tap It worked. " +
+                        "If it failed, turn mobile data on for a moment and send it again."
                     else -> "The phone dials ${step.name}'s code for you."
                 },
                 done = step.done,
@@ -319,7 +320,8 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
                 else "Stop passing ${step.name} calls on",
                 detail = when {
                     step.done -> null
-                    step.sent -> "The code was sent. Waiting for ${step.name} to confirm."
+                    step.sent -> "The code was sent. If it failed, turn mobile data on for a moment and " +
+                        "send it again."
                     else -> "The phone dials ${step.name}'s code for you."
                 },
                 done = step.done,
