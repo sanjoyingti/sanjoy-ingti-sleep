@@ -1120,6 +1120,10 @@ def update():
     check("Android runs its accessibility service", wait_until(runs, 30), sh("dumpsys accessibility | grep -A6 'Bound services'"))
     is_12 = "versionName=1.2" in sh(f"dumpsys package {PKG} | grep versionName")
     if is_12:
+        # It only looks at its permissions when it comes to the front.
+        sh("input keyevent HOME")
+        pause(1)
+        open_app()
         to_top()
         tap("mode_not_reachable")
         tap("switch_calls")
