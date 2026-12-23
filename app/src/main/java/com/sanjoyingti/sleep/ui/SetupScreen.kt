@@ -102,9 +102,9 @@ private const val LET_IT_PRESS = "Let the app press for you"
 @Composable
 private fun Accessibility(hasShortcut: Boolean, onOpen: () -> Unit) {
     Quiet(
-        "It does the rest by itself in about a minute, but it needs the accessibility permission for that. It gives " +
-            "it back when it's done, because Google Pay and other payment apps don't work while it's on. So it asks " +
-            "you every time.",
+        "The app does the rest by itself in about a minute. It needs the accessibility permission for that, and " +
+            "gives it back when it's done, because Google Pay and other payment apps don't work while it's on. " +
+            "That's why it asks every time.",
         Modifier.padding(top = 6.dp),
     )
     if (hasShortcut) {

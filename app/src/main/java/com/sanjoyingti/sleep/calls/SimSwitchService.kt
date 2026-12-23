@@ -150,6 +150,11 @@ class SimSwitchService : AccessibilityService() {
         )
     }
 
+    /** Gives the permission back, as if the user had switched it off in the accessibility settings. */
+    fun switchOff() {
+        runCatching { disableSelf() }
+    }
+
     companion object {
         /** The apps those pages belong to: Samsung's call settings, and Android's own settings. */
         val PAGES = setOf("com.samsung.android.app.telephonyui", "com.android.settings")

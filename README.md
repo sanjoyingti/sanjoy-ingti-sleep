@@ -71,9 +71,9 @@ pages for SIMs and access points, and presses nothing else. The pages have to be
 
 **Payment apps.** Google Pay and others do not let anyone pay while an app from outside the Play Store has
 that permission. So this app does not keep it. It switches the permission off itself as soon as the work is
-done, and after two minutes when it has nothing to do or got stuck, and asks for it again the next time.
-The quick way to allow it is Android's own shortcut: choose the app once under Accessibility > Accessibility
-shortcuts > Volume up and down buttons, and from then on hold both buttons for 3 seconds when it asks.
+done or stuck, or after two minutes when there is nothing to do, and asks for it again the next time. The
+quick way to allow it is Android's own shortcut: choose the app once under Accessibility > Accessibility shortcuts >
+Volume up and down buttons, and from then on hold both buttons for 3 seconds when it asks.
 
 ## Limits
 

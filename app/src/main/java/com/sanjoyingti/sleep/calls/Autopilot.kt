@@ -37,7 +37,7 @@ interface Pages {
  *
  * It needs the accessibility permission for that, and keeps it no longer than necessary: payment apps such
  * as Google Pay refuse to work while an app from outside the Play Store has it. So it goes back as soon as
- * everything is done, and the user allows it anew the next time.
+ * the work is done or stuck, and the user allows it anew the next time.
  */
 class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
@@ -69,13 +69,13 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
             .collectLatest { idle ->
                 if (idle == null) return@collectLatest
                 delay(IDLE_FOR)
-                idle.disableSelf()
+                idle.switchOff()
             }
 
     private suspend fun giveBack() {
-        // This app has just been told to come to the front, and only while it is allowed to press may it do that.
+        // This app has just been told to come to the front, which it may only do while it has the permission.
         withTimeoutOrNull(SCREEN_PATIENCE) { pages.filterNotNull().first() }
-        SimSwitchService.connected.value?.disableSelf()
+        SimSwitchService.connected.value?.switchOff()
     }
 
     /** Starts over if it is already at work, because then the user has changed their mind. */
@@ -91,8 +91,8 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
                 // The user would rather know than have the app close in the middle of it.
                 Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
             }
-            if (trouble == null) giveBack()
-            else Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
+            if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
+            giveBack()
             _status.value = trouble?.let(Status::Stuck) ?: Status.Idle
         }
     }
@@ -259,7 +259,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         const val SCREEN_PATIENCE = 10_000L
         const val CLOSES_WITHIN = 3_000L
 
-        /** Long enough to open the app and start, or to try again. */
+        /** Long enough to open the app and tap the switch. */
         const val IDLE_FOR = 120_000L
 
         /** How far a switch may be above or below the name of its SIM, in dp. */

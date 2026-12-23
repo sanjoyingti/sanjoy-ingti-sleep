@@ -724,7 +724,8 @@ def choose_shortcut():
 
 def may_press():
     """Whether the app may press things now."""
-    return SERVICE in sh("settings get secure enabled_accessibility_services")
+    # Android writes the name of the service down in a long or in a short way.
+    return f"{PKG}/" in sh("settings get secure enabled_accessibility_services")
 
 
 def payments_work():
@@ -1031,8 +1032,10 @@ def permission():
     to_top()
     tap("mode_not_reachable")
     allow_accessibility()
+    check("allowed without a need, it gives the permission back after a while", wait_until(lambda: not may_press(), 150))
+    allow_accessibility()
     pause(50)
-    check("allowed before it is needed, the app waits for a while", may_press())
+    check("but not before there was time to tap the switch", may_press())
     fresh_log()
     switch_calls()
     check("then it does not ask any more", at_work_until_done("43_allowed_before"), pressed())
@@ -1046,9 +1049,7 @@ def permission():
     open_app()
     switch_calls()
     check("the app gets stuck", until_back(90) and wait_for("try_again"), screen_text())
-    check("for the moment it may go on pressing, to try again", may_press())
-    check("but not for long", wait_until(lambda: not may_press(), 150))
-    check("so payments work even then", payments_work())
+    check("payments work even then", payments_work())
     sh("settings delete global points_refuse")
     fresh_log()
     tap("try_again")
