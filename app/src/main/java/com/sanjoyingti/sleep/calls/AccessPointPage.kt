@@ -113,8 +113,8 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
     /** The button that agrees to a question. */
     val yes: Piece? get() = front.firstOrNull { it.id == SimPage.YES_BUTTON && it.enabled }
 
-    /** All that can be read, for a question that is not known. */
-    val words: String get() = front.mapNotNull { it.text?.trim()?.takeIf(String::isNotEmpty) }.joinToString(" ")
+    /** What a notice says, without its title and buttons: the longest text on it. */
+    val notice: String get() = front.mapNotNull { it.text?.trim() }.maxByOrNull { it.length }.orEmpty()
 
     /** The name of a field on the form, as far as it can be seen. */
     fun title(field: String): Piece? = if (isForm) front.firstOrNull { it.says(field) } else null

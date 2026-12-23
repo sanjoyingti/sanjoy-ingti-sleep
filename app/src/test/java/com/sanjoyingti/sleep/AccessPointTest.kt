@@ -280,6 +280,7 @@ private class PretendPages(
                 }
             }
             is Popup.Notice -> {
+                add("Attention", window = 0, y = 1900)
                 add(popup.words, window = 0, y = 2000)
                 add("OK", id = "android:id/button1", window = 0, y = 2300) { later(close) }
             }
@@ -501,7 +502,7 @@ class AccessPointPresserTest {
         val phone = PretendPages(refusal = "Carrier does not allow adding APNs of type ims.")
         val trouble = phone.use()
         assertEquals(Why.REFUSED, trouble?.why)
-        assertTrue(trouble!!.at, "does not allow" in trouble.at)
+        assertEquals("Carrier does not allow adding APNs of type ims.", trouble?.at)
         assertEquals(listOf("Jio 4G"), phone.on())
     }
 

@@ -899,7 +899,7 @@ def points_16():
     to_top()
     tap("switch_calls")
     check("the app comes back when the phone refuses", at_work_until_done("35_refused"), pressed())
-    check("it passes on what the phone says", wait_for(text="Carrier does not allow adding APNs"), screen_text())
+    check("it passes on what the phone says", wait_for(text="It says: Carrier does not allow adding APNs of type ims.$"), screen_text())
     check("the SIM was left alone", not [l for l in pressed() if "SIM" in l or "select" in l], pressed())
     to_top()
     shot("36_refused")

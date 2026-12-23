@@ -150,7 +150,7 @@ class AccessPointPresser(
             val item = page.save?.takeIf { right.containsAll(point.fields.keys) } ?: return back("the menu")
             return press("save", item) { savedAt = now }
         }
-        if (isSaved && page.yes != null && page.entries.isEmpty()) return Next.Stop(Why.REFUSED, page.words.take(160))
+        if (isSaved && page.yes != null && page.entries.isEmpty()) return Next.Stop(Why.REFUSED, page.notice.take(200))
         return null
     }
 
