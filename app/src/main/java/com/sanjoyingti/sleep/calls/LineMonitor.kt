@@ -16,13 +16,16 @@ class LineMonitor(private val context: Context) {
     private val _lines = MutableStateFlow<List<Line>>(emptyList())
     val lines: StateFlow<List<Line>> = _lines
 
-    /** Slot of the SIM that gives mobile internet, or null when none does. */
     private val _internet = MutableStateFlow<Int?>(null)
+
+    /** Slot of the SIM that gives mobile internet, or null when none does. */
     val internet: StateFlow<Int?> = _internet
 
-    /** No SIM gives mobile internet, and that is not just because it is moving from one to the other. */
     private val _lacksInternet = MutableStateFlow(false)
+
+    /** No SIM gives mobile internet, and that is not just because it is moving from one to the other. */
     val lacksInternet: StateFlow<Boolean> = _lacksInternet
+
     private var hadInternetAt = 0L
 
     private val changes = object : SubscriptionManager.OnSubscriptionsChangedListener() {
@@ -35,6 +38,8 @@ class LineMonitor(private val context: Context) {
             subscriptions?.addOnSubscriptionsChangedListener(context.mainExecutor, changes)
             listening = true
         }
+        // While the app was away, a SIM may have gone off, and moving the internet takes a moment.
+        hadInternetAt = 0L
         refresh()
     }
 

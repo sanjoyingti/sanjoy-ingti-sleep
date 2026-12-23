@@ -241,6 +241,22 @@ class PlanTest {
     }
 
     @Test
+    fun `what the user does by hand is noticed`() {
+        // Written down before Jio is switched off, and then the user leaves it on.
+        val noted = Plan.noteDown(start.wants(CallMode.NOT_REACHABLE), listOf(0), data = 0)
+        assertEquals(listOf(0), Plan.settle(noted, setOf(0, 1)).simsOff)
+        val back = Plan.settle(noted.wants(null), setOf(0, 1))
+        assertEquals(emptyList<Int>(), back.simsOff)
+        assertNull(Plan.next(back, setOf(0, 1)))
+
+        // Jio is off, and one of two SIMs comes back by hand.
+        assertEquals(listOf(0), Plan.settle(noted.wants(null), setOf(1)).simsOff)
+        val both = start.copy(simsOff = listOf(0, 1), dataSlot = 0)
+        assertEquals(listOf(1), Plan.settle(both, setOf(0)).simsOff)
+        assertEquals(Errand.SIMS_ON, Plan.next(Plan.settle(both, setOf(0)), setOf(0)))
+    }
+
+    @Test
     fun `nothing is pressed when nothing is wanted`() {
         assertNull(Plan.next(start, setOf(0, 1)))
         assertNull(Plan.next(start.wants(CallMode.BUSY), setOf(0, 1)))

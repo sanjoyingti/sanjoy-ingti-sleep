@@ -55,6 +55,12 @@ object Plan {
         return state.copy(simsOff = Steps.orderOn(goingOff + state.simsOff, before), dataSlot = before)
     }
 
+    /** Forgets the SIMs that have to come back and are on already, because the user has seen to it by hand. */
+    fun settle(state: State, simsOn: Set<Int>): State {
+        val back = wantedOn(state).filter { it in simsOn }
+        return state.copy(simsOff = state.simsOff - back.toSet())
+    }
+
     /**
      * @param simsOn slots of the SIMs that are on.
      * @return null when the phone is as the user wants it.

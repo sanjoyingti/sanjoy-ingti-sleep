@@ -267,7 +267,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             lacksInternet = lacksInternet,
         )
         val atWork = work is Autopilot.Status.Working
-        LaunchedEffect(atWork, lines, state.simsOff) { if (!atWork) settle(lines) }
+        LaunchedEffect(atWork, lines, state) { if (!atWork) settle() }
         LaunchedEffect(atWork, state.simsOff, state.dataSlot) { if (!atWork) tellIfDataMoved() }
         LaunchedEffect(atWork, ui.callsNow) { if (!atWork) afterWork(ui) }
 
@@ -357,12 +357,11 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         )
     }
 
-    /** Forgets the SIMs the app had switched off when the user has switched them on by hand. */
-    private fun settle(lines: List<Line>) {
-        val back = Plan.wantedOn(store.now)
-        if (lines.isEmpty() || back.isEmpty() || lines.any { it.slot in back && !it.on }) return
-        store.update { copy(simsOff = simsOff - back.toSet()) }
-        Status.refreshCalls(this)
+    private fun settle() {
+        val on = lineMonitor.lines.value.filter { it.on }.map { it.slot }.toSet()
+        val before = store.now.simsOff
+        store.update { Plan.settle(this, on) }
+        if (store.now.simsOff != before) Status.refreshCalls(this)
     }
 
     /** Android picks a mobile data SIM by itself while SIMs come and go, and it may pick the other one. */
@@ -462,6 +461,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     /** Has the app press whatever is needed to get the phone to where the user wants it now. */
     private fun goThere() {
         readAccess()
+        lineMonitor.refresh()
+        settle()
         when {
             !autopilot.isNeeded -> autopilot.stop()
             seesPhone && canPress -> autopilot.start()
