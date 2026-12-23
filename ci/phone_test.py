@@ -1147,6 +1147,7 @@ def go_to_shizuku_and_back():
     check("Shizuku opens", wait_until(lambda: in_front(SHIZUKU), 15))
     if not sh("pidof shizuku_server"):
         start_shizuku()
+    time.sleep(5)  # Android 17 only counts the app as gone after about two seconds. A person needs longer.
     open_app()
 
 
