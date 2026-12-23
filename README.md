@@ -69,6 +69,12 @@ For *Not reachable* and *Switched off* the app needs the accessibility permissio
 apps no other way to change these settings. It reads the screen only while it is at work on the phone's
 pages for SIMs and access points, and presses nothing else. The pages have to be in English.
 
+**Payment apps.** Google Pay and others do not let anyone pay while an app from outside the Play Store has
+that permission. So this app does not keep it. It switches the permission off itself as soon as the work is
+done, and after two minutes when it has nothing to do or got stuck, and asks for it again the next time.
+The quick way to allow it is Android's own shortcut: choose the app once under Accessibility > Accessibility
+shortcuts > Volume up and down buttons, and from then on hold both buttons for 3 seconds when it asks.
+
 ## Limits
 
 - Android allows one VPN at a time, so another VPN app and *Cut off apps* cannot be on together.
@@ -79,6 +85,9 @@ pages for SIMs and access points, and presses nothing else. The pages have to be
   callers hear that you are busy. Otherwise they ring.
 - The phone has to be unlocked while the app works on the phone's settings pages. The app keeps the
   screen on for that long.
+- Once Google Pay has shown "Payments blocked for safety", it wants the phone to be restarted after the
+  permission is off.
+- UPI apps are tied to the SIM. While it is switched off, they may ask for the number to be verified again.
 - Before uninstalling the app, switch *Stop phone calls* off. By hand: switch the SIMs on in the SIM
   manager, and under Connections > Mobile networks > Access Point Names select your old access point and
   delete `Quiet`, or tap the three dots and Reset to default. Then restart the phone.
@@ -97,7 +106,8 @@ APK is signed with a throwaway key. It works, but does not install over the rele
 `ci/phone_test.py` uses the app on an emulator the way a person would: it cuts apps off and checks
 their network traffic, calls the phone, restarts it, and has the app switch the virtual SIM off and on
 and change its access point. It does that on copies of Samsung's pages, those for access points both as
-on Android 15 and as on Android 16. GitHub runs it for every change, on Android 16 and Android 17.
+on Android 15 and as on Android 16. After that it asks Android, the way a payment app does, which apps may
+press things on the screen. GitHub runs it for every change, on Android 16 and Android 17.
 
 | Folder | What is in it |
 | --- | --- |
