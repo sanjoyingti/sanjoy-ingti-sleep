@@ -51,16 +51,16 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     /** Calls are allowed again, but the phone has not got its connection for them back yet. */
     val isSlow: StateFlow<Boolean> = _isSlow
 
-    init {
+    /** From here on it goes to work by itself. */
+    fun start() {
         scope.launch {
             var wasCut = isCutNow()
             // What changes while it is at work is looked at afterwards, all at once.
             combine(context.store.state, helper.state, line.open, tries) { _, _, _, _ -> }.conflate().collect {
-                noticeReset()
-                if (helper.state.value == HelperState.READY) {
-                    context.store.update { copy(hadHelper = true) }
-                    if (isDue(context.store.now)) work()
-                }
+                val isReady = helper.state.value == HelperState.READY
+                if (isReady) context.store.update { copy(hadHelper = true) }
+                if (isReady && isDue(context.store.now)) work() else noticeReset()
+                if (isLineOpen()) _isSlow.value = false
                 // The phone may also bring its connection for calls back by itself.
                 if (isCutNow() != wasCut) {
                     wasCut = !wasCut
@@ -73,19 +73,26 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     /** The user has reset the access points by hand. It shows in the connection for calls being there again. */
     private fun noticeReset() {
         val state = context.store.now
-        if (state.closed?.isComplete != true || state.wantsCallsCut) return
-        if (sims.jio()?.let { line.isOpen(it.subscriptionId) } == true) {
-            context.store.update { copy(closed = null) }
-            Reminders.refreshCalls(context)
-        }
+        if (state.closed?.isComplete != true || state.wantsCallsCut || !isLineOpen()) return
+        context.store.update { copy(closed = null) }
+        Reminders.refreshCalls(context)
     }
+
+    /** The user says so. If the app could see the connection before that, it has to show again. */
+    fun takeAsReset() {
+        _isSlow.value = context.store.now.closed?.sawLine == true && !isLineOpen()
+        context.store.update { copy(closed = null) }
+        Reminders.refreshCalls(context)
+    }
+
+    private fun isLineOpen(): Boolean = sims.jio()?.let { line.isOpen(it.subscriptionId) } == true
 
     /** What the app has changed on the phone does what it should, as far as the app can tell. */
     fun isCut(state: State): Boolean = when {
         state.stronger -> state.unbound != null
         state.closed?.isComplete != true -> false
         // The connection is there again: someone has reset the access points, or the phone got an update.
-        else -> sims.jio()?.let { line.isOpen(it.subscriptionId) } != true
+        else -> !isLineOpen()
     }
 
     private fun isCutNow(): Boolean = context.store.now.let { it.wantsCallsCut && isCut(it) }
@@ -93,6 +100,9 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     fun isNeeded(state: State): Boolean = if (state.wantsCallsCut) !isCut(state) else state.hasCut
 
     private fun wish(state: State) = state.wantsCallsCut to state.stronger
+
+    /** The user has changed their mind meanwhile. */
+    private fun isOutdated(wanted: Pair<Boolean, Boolean>) = wish(context.store.now) != wanted
 
     private fun isDue(state: State) = isNeeded(state) && gaveUpOn != wish(state) &&
         // The SIM itself has to come on first.
@@ -120,7 +130,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}")
         helper.look()
         // Without Shizuku there is nothing to try. It goes on by itself when that is back.
-        val isOver = trouble == null || wish(context.store.now) != wanted || helper.state.value != HelperState.READY
+        val isOver = trouble == null || isOutdated(wanted) || helper.state.value != HelperState.READY
         gaveUpOn = if (isOver) null else wanted
         _status.value = if (isOver) Status.Idle else Status.Stuck(trouble!!)
         Reminders.refreshCalls(context)
@@ -131,7 +141,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     private suspend fun bringTo(wanted: Pair<Boolean, Boolean>): Trouble? {
         val (cutting, stronger) = wanted
         val state = context.store.now
-        if (state.closed != null && (!cutting || stronger)) openPoints(state.closed)
+        if (state.closed != null && (!cutting || stronger)) openPoints(state.closed, wanted)
         if (state.unbound != null && (!cutting || !stronger)) {
             cut.bind(state.unbound.slot)
             context.store.update { copy(unbound = null) }
@@ -150,31 +160,35 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
             }
             sim
         } ?: return Trouble(null, Why.NO_JIO, "")
-        return if (stronger) unbind(jio.simSlotIndex) else closePoints(jio.simSlotIndex, jio.subscriptionId)
+        return if (stronger) unbind(jio.simSlotIndex) else closePoints(jio.simSlotIndex, jio.subscriptionId, wanted)
     }
 
-    private suspend fun closePoints(slot: Int, subscription: Int): Trouble? {
+    private suspend fun closePoints(slot: Int, subscription: Int, wanted: Pair<Boolean, Boolean>): Trouble? {
         val sawLine = line.isOpen(subscription)
         val before = context.store.now.closed?.before.orEmpty()
         cut.close(subscription, network(subscription), before) { noted ->
             context.store.update { copy(closed = Closed(noted, isComplete = false, sawLine)) }
         }
         // A call that is under way keeps the connection up until it ends.
-        val isGone = !sawLine || waitFor(GOES_WITHIN) { !line.isOpen(subscription) || !context.store.now.wantsCallsCut }
+        val isGone = !sawLine || waitFor(GOES_WITHIN) { !line.isOpen(subscription) || isOutdated(wanted) }
+        // It stays marked as incomplete then, and what was closed is opened again.
+        if (isOutdated(wanted)) return null
         val closed = context.store.now.closed ?: return null
         if (isGone) {
             context.store.update { copy(closed = closed.copy(isComplete = true)) }
             return null
         }
-        openPoints(closed)
+        openPoints(closed, wanted)
         return Trouble(slot, Why.STILL_OPEN, "")
     }
 
-    private suspend fun openPoints(closed: Closed) {
+    private suspend fun openPoints(closed: Closed, wanted: Pair<Boolean, Boolean>) {
         val subscription = sims.jio()?.subscriptionId
         cut.open(closed.before)
         context.store.update { copy(closed = null) }
-        if (closed.sawLine && subscription != null) _isSlow.value = !waitFor(BACK_WITHIN) { line.isOpen(subscription) }
+        if (closed.sawLine && subscription != null) {
+            _isSlow.value = !waitFor(BACK_WITHIN) { line.isOpen(subscription) || isOutdated(wanted) }
+        }
     }
 
     private suspend fun unbind(slot: Int): Trouble? {

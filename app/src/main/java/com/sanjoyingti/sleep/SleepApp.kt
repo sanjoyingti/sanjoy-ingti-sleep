@@ -24,6 +24,7 @@ class SleepApp : Application() {
         autopilot = Autopilot(this)
         cutter = Cutter(this, Helper(this), CallLine(this))
         Status.createChannel(this)
+        cutter.start()
     }
 }
 

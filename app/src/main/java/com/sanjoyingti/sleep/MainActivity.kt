@@ -665,10 +665,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         cutter.tryAgain()
     }
 
-    override fun pointsReset() {
-        store.update { copy(closed = null) }
-        Status.refreshCalls(this)
-    }
+    override fun pointsReset() = cutter.takeAsReset()
 
     override fun copyReport() {
         lifecycleScope.launch { copy("${aboutPhone()}\n${withContext(Dispatchers.Default) { cutter.report() }}") }

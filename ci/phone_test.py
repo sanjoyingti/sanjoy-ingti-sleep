@@ -1335,6 +1335,16 @@ def keep_internet():
     check("the phone has its connection for calls again", wait_until(calls_can_come, 30), sh("cat /data/local/tmp/calls.txt"))
     check("the reminder is gone", wait_until(lambda: not reminders(), 5), reminders())
 
+    # Changing one's mind while the app is at it.
+    for seconds in (0.3, 1, 2, 3):
+        to_top()
+        x, y = centre(wait_for("switch_calls"))
+        sh(f"input tap {x} {y}; sleep {seconds}; input tap {x} {y}")
+        check(f"on, and off again after {seconds} s",
+              wait_for(text="Everyone can reach you", timeout=60) and wait_until(lambda: points() == JIO_POINTS, 30)
+              and wait_until(calls_can_come, 30) and not is_on("switch_calls"),
+              (screen_text(), points(), sh("cat /data/local/tmp/calls.txt")))
+
     # Now with Jio's own internet.
     stop_asking_for_calls()
     sh("svc wifi disable; svc data enable")
