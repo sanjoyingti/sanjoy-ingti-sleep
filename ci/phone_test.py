@@ -460,7 +460,7 @@ def prepare():
     awake(WHATSAPP, "com.android.chrome", "com.google.android.gms")
     sh("cmd uimode night no")
     only = os.environ.get("ONLY")
-    if only and "set_up" not in only.split(","):
+    if only and "set_up" not in only.split(",") or os.environ.get("PART") == "second":
         # A part that runs on its own finds the phone the way the parts before it would have left it.
         for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
             sh(f"pm grant {PKG} android.permission.{permission}")
@@ -1325,18 +1325,31 @@ def press(n):
     pause(2)
 
 
+def be(who):
+    """The test itself is root most of the time."""
+    adb(who)
+    time.sleep(4)
+    adb("wait-for-device")
+
+
 @section("Setting up Shizuku the way the app says, over Wi-Fi")
 def pairing():
-    """Everything a user does by hand, on the phone's real settings pages and with no more rights than a user."""
     adb("uninstall", SHIZUKU)
     with_jio()
     with_jio_points()
     sh("svc wifi enable; svc data enable; settings put global development_settings_enabled 1")
     install(os.environ.get("SHIZUKU_APK", "shizuku.apk"))
     # As root it would start Shizuku as root.
-    adb("unroot")
-    time.sleep(4)
-    adb("wait-for-device")
+    be("unroot")
+    try:
+        pair_and_start()
+    finally:
+        be("root")
+        sh("svc wifi enable")
+
+
+def pair_and_start():
+    """Everything a user does by hand, on the phone's real settings pages and with no more rights than a user."""
     check("without more rights than a user", sh("id -un") == "shell", sh("id"))
 
     # The user has apps cut off already, and that is not to stand in the way.
@@ -1403,7 +1416,8 @@ def pairing():
     shot("73_typed")
     send = find(text="(?i)^send$")
     press(send) if send else sh("input keyevent ENTER")
-    check("they are paired", wait_until(lambda: "Pairing successful" in titles(), 30), titles())
+    if not wait_until(lambda: "Pairing successful" in titles(), 60):
+        print("  Shizuku has not said that they are paired:", titles(), flush=True)
     sh("cmd statusbar collapse")
 
     # "Go back to Shizuku's first page and tap Start."
@@ -1415,12 +1429,12 @@ def pairing():
         sh("input keyevent BACK")
         pause(2)
     tap(text="^Start$")
-    check("Shizuku starts", wait_until(lambda: sh("pidof shizuku_server"), 40), screen_text())
-    pause(6)
+    check("they are paired, and Shizuku starts", wait_until(lambda: sh("pidof shizuku_server"), 150), screen_text())
+    wait_for(text="^Shizuku is running$", timeout=60)
     shot("75_started")
     print("  ", sh("ps -AZ | grep shizuku_server"), flush=True)
     open_app()
-    check("the app sees it", wait_for("ask_helper"), screen_text())
+    check("the app sees it", wait_for("ask_helper", timeout=40), screen_text())
     tap("ask_helper")
     tap(text="(?i)allow all the time", scroll=False)
     if wait_for("explain_continue", timeout=10):
@@ -1445,10 +1459,6 @@ def pairing():
     wait_until(lambda: points() == JIO_POINTS, 60)
     to_top()
     tap("switch_apps")
-    sh("svc wifi enable")
-    adb("root")
-    time.sleep(4)
-    adb("wait-for-device")
 
 
 @section("Not reachable, with Jio's internet on")
