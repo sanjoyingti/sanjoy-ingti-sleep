@@ -450,8 +450,7 @@ def prepare():
         for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
             sh(f"pm grant {PKG} android.permission.{permission}")
         sh(f"cmd role add-role-holder android.app.role.CALL_SCREENING {PKG}")
-        sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.calls.SimSwitchService; "
-           "settings put secure accessibility_enabled 1")
+        allow_accessibility()
 
 
 @section("First look")
@@ -709,6 +708,12 @@ def inside():
           re.findall(r'"(\w+)"(?: value="|>)([^"<]*)', sh(f"cat /data/data/{PKG}/shared_prefs/sleep.xml")), flush=True)
 
 
+def allow_accessibility():
+    """Android only lets a person do this. After that, the app may press things on the phone's settings pages."""
+    sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.calls.SimSwitchService; "
+       "settings put secure accessibility_enabled 1")
+
+
 def reminders():
     return sh("dumpsys notification --noredact | grep -A25 'pkg=com.sanjoyingti.sleep' | grep 'android.title'")
 
@@ -718,8 +723,7 @@ def android_page():
     make_samsung_pages()
     print("  SIMs:", sims())
     check("before: the SIM is on", sim_is_on())
-    service = f"{PKG}/{PKG}.calls.SimSwitchService"
-    sh(f"settings put secure enabled_accessibility_services {service}; settings put secure accessibility_enabled 1")
+    allow_accessibility()
     # From here on without reading the screen: that would switch the service off again.
     sh(f"am start -W -n {PKG}/.MainActivity")
     film("16_going_off", 12)
@@ -932,11 +936,74 @@ def points_15():
     install(make_samsung_pages())
     sim_tool("name", "Jio")
     not_reachable(15)
+
+    # A SIM page on which nothing changes. Then restarting the phone does it as well.
+    sh("settings put global sim_page_stubborn 1")
+    fresh_log()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("the app comes back when the SIM does not change", at_work_until_done("35_15_stubborn", 150), pressed())
+    check("it says what is left and how else it can be done",
+          wait_for(text="Or restart the phone, which also reconnects Jio"), screen_text())
+    shot("36_15_stubborn")
+    sh(f"am broadcast -a android.intent.action.BOOT_COMPLETED -n {PKG}/.StartupReceiver")
+    check("after a restart of the phone that is done", wait_for(text="Jio has reconnected"), screen_text())
+    sh("settings delete global sim_page_stubborn")
+    to_top()
+    tap("switch_calls")
+    at_work_until_done("37_15_undo")
+    check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
+
     sh("settings delete global points_look")
+    sim_tool("name", "T-Mobile")
     adb("uninstall", SIM_PAGE)
     open_app()
     to_top()
     tap("mode_busy")
+
+
+@section("After an update, and without being the caller ID app")
+def update():
+    adb("uninstall", PKG)
+    check("the version before installs", "Success" in install(os.environ.get("OLD_APK") or sys.argv[1]))
+    for permission in ("READ_PHONE_STATE", "POST_NOTIFICATIONS"):
+        sh(f"pm grant {PKG} android.permission.{permission}")
+    allow_accessibility()
+    open_app()
+    runs = lambda: "label=Sanjoy" in sh("dumpsys accessibility | grep -A6 'Bound services'")
+    check("Android runs its accessibility service", wait_until(runs, 30), sh("dumpsys accessibility | grep -A6 'Bound services'"))
+    sh("input keyevent HOME")
+    check("this version installs over it", "Success" in install(sys.argv[1]))
+    check("the service runs again without being allowed anew", wait_until(runs, 40), sh("dumpsys accessibility | grep -A6 'Bound services'"))
+
+    install(make_samsung_pages())
+    sim_tool("name", "Jio")
+    fresh_log()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    tap("switch_calls")
+    check("\"Not reachable\" works at once", at_work_until_done("40_updated"), pressed())
+    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
+    check("it does not claim that nobody can call", wait_for(text="Jio is set to not reachable"), screen_text())
+    shot("41_may_ring")
+    tap("fix_role")
+    wait_for(text="(?i)caller id")
+    tap(text="^Sanjoy ingti sleep$", scroll=False)
+    pause(1)
+    tap(text="(?i)set as default", scroll=False)
+    wait_for(text="(?i)access your contacts")
+    tap("permission_allow_button", scroll=False)
+    check("once it may decline calls, it says that they are stopped", wait_for(text="Phone calls are stopped"), screen_text())
+    check("Jio is still set to not reachable", wait_for(text="Jio has reconnected"), screen_text())
+    fresh_log()
+    to_top()
+    tap("switch_calls")
+    check("everything is put back", at_work_until_done("42_back") and pressed() == WAY_BACK, pressed())
+    check("everyone can call again", wait_for(text="Everyone can reach you"), screen_text())
+    sim_tool("name", "T-Mobile")
+    adb("uninstall", SIM_PAGE)
 
 
 def rows(uri, columns, where=""):
@@ -1151,7 +1218,8 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, points_16, points_15, the_trick, shapes, takeover, old_divert, pictures, crashes]
+             set_up, android_page, samsung_page, points_16, points_15, the_trick, shapes, takeover, old_divert, update,
+             pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):
