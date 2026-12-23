@@ -54,11 +54,17 @@ private class Task(
 fun HelperScreen(ui: HelperUi, actions: HelperActions, onBack: () -> Unit) {
     val palette = LocalPalette.current
     // The page stays the same while the user is on it, even when Shizuku has just started for the first time.
-    val again = remember { ui.knownHere && ui.state != HelperState.MISSING && ui.state != HelperState.OLD }
-    val asksForPhone = remember { !ui.seesPhone }
-    val tasks = (if (asksForPhone) listOf(phone(ui, actions)) else emptyList()) +
-        (if (again) startAgain(ui, actions) else setUp(ui, actions)) +
-        allow(ui, actions)
+    val atFirst = remember { ui }
+    val again = atFirst.knownHere && atFirst.state != HelperState.MISSING && atFirst.state != HelperState.OLD
+    val tasks = listOfNotNull(
+        phone(ui, actions).takeIf { !atFirst.seesPhone },
+        get(ui, actions).takeIf { !again },
+        // Whoever has switched these off for a bank app needs them again.
+        developerOptions(ui, actions).takeIf { !again || !atFirst.hasDeveloperOptions },
+        usbDebugging(ui, actions).takeIf { !again || !atFirst.hasUsbDebugging },
+        if (again) startAgain(ui, actions) else connect(ui, actions),
+        allow(ui, actions),
+    )
     val current = tasks.indexOfFirst { !it.done }
 
     Column(
@@ -115,70 +121,67 @@ private fun phone(ui: HelperUi, actions: HelperActions) = Task(
     listOf("So the app sees which SIM is Jio. Android asks for this once."),
 ) { MainButton("Allow phone access", "allow_phone", onClick = actions::allowPhone) }
 
-private fun setUp(ui: HelperUi, actions: HelperActions) = listOf(
-    Task(
-        "Get Shizuku",
-        done = ui.runs || ui.state == HelperState.STOPPED,
-        texts = listOf(
-            if (ui.state == HelperState.OLD) {
-                "The Shizuku on this phone is too old for its Android. If the new one doesn't install, uninstall the " +
-                    "old one first."
-            } else {
-                "The file comes from Shizuku's own page on GitHub. Open it when it's there and tap Install."
-            },
-        ),
-    ) { MainButton("Download Shizuku", "get_helper", onClick = actions::getHelper) },
+private fun get(ui: HelperUi, actions: HelperActions) = Task(
+    "Get Shizuku",
+    done = ui.runs || ui.state == HelperState.STOPPED,
+    texts = listOf(
+        if (ui.state == HelperState.OLD) {
+            "The Shizuku on this phone is too old for its Android. If the new one doesn't install, uninstall the " +
+                "old one first."
+        } else {
+            "The file comes from Shizuku's own page on GitHub. Open it when it's there and tap Install."
+        },
+    ),
+) { MainButton("Download Shizuku", "get_helper", onClick = actions::getHelper) }
 
-    Task(
-        "Switch on developer options",
-        done = ui.runs || ui.hasDeveloperOptions,
-        texts = listOf(
-            "Open Software information on the next page and tap Build number 7 times.",
-            "Some bank apps don't open while these options are on.",
-        ),
-    ) { MainButton("Open About phone", "open_about", onClick = actions::openAboutPhone) },
+private fun developerOptions(ui: HelperUi, actions: HelperActions) = Task(
+    "Switch on developer options",
+    done = ui.runs || ui.hasDeveloperOptions,
+    texts = listOf(
+        "Open Software information on the next page and tap Build number 7 times.",
+        "UPI in Samsung Wallet and some bank apps don't work while these options are on. You can switch them off when " +
+            "you need such an app. Calls stay cut then, but Shizuku has to be started again.",
+    ),
+) { MainButton("Open About phone", "open_about", onClick = actions::openAboutPhone) }
 
-    Task(
-        "Switch on USB debugging",
-        done = ui.runs || ui.hasUsbDebugging,
-        texts = listOf(
-            "It's in the developer options, and it keeps Shizuku running when you leave your Wi-Fi.",
-            "Is it greyed out? Then first switch off Auto Blocker in the phone's settings, under Security and privacy.",
-            "Further down, set Default USB configuration to Charging phone only. Otherwise Samsung may stop Shizuku.",
-        ),
-    ) { MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions) },
+private fun usbDebugging(ui: HelperUi, actions: HelperActions) = Task(
+    "Switch on USB debugging",
+    done = ui.runs || ui.hasUsbDebugging,
+    texts = listOf(
+        "It's in the developer options, and it keeps Shizuku running when you leave your Wi-Fi.",
+        "Is it greyed out? Then first switch off Auto Blocker in the phone's settings, under Security and privacy.",
+        "Further down, set Default USB configuration to Charging phone only. Otherwise Samsung may stop Shizuku.",
+    ),
+) { MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions) }
 
-    Task(
-        "Connect Shizuku",
-        done = ui.runs,
-        texts = listOfNotNull(
-            "In Shizuku, tap Pairing and allow its notifications.",
-            "In the developer options, tap the words Wireless debugging, not the switch next to them. Switch it on " +
-                "there, allow it for your Wi-Fi and tap Pair device with pairing code.",
-            "Leave that code on the screen, pull down the notifications, tap Enter pairing code and type it in.",
-            "Go back to Shizuku's first page and tap Start.",
-            ONCE_MORE.takeIf { ui.cameBackWithout },
-        ),
-    ) {
-        MainButton("Open Shizuku", "open_helper", onClick = actions::openHelper)
-        LinkButton("Open developer options", "open_developer", actions::openDeveloperOptions)
-    },
-)
+private fun connect(ui: HelperUi, actions: HelperActions) = Task(
+    "Connect Shizuku",
+    done = ui.runs,
+    texts = listOfNotNull(
+        "In Shizuku, tap Pairing and allow its notifications.",
+        "In the developer options, tap the words Wireless debugging, not the switch next to them. Switch it on " +
+            "there, allow it for your Wi-Fi and tap Pair device with pairing code.",
+        "Leave that code on the screen, pull down the notifications, tap Enter pairing code and type it in.",
+        "Go back to Shizuku's first page and tap Start.",
+        ONCE_MORE.takeIf { ui.cameBackWithout },
+    ),
+) {
+    MainButton("Open Shizuku", "open_helper", onClick = actions::openHelper)
+    LinkButton("Open developer options", "open_developer", actions::openDeveloperOptions)
+}
 
-private fun startAgain(ui: HelperUi, actions: HelperActions) = listOf(
-    Task(
-        "Start Shizuku",
-        done = ui.runs,
-        texts = listOfNotNull(
-            "In the developer options, switch on Wireless debugging.",
-            "Then open Shizuku and tap Start. If that doesn't work, tap Pairing first, like the first time.",
-            ONCE_MORE.takeIf { ui.cameBackWithout },
-        ),
-    ) {
-        MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions)
-        LinkButton("Open Shizuku", "open_helper", actions::openHelper)
-    },
-)
+private fun startAgain(ui: HelperUi, actions: HelperActions) = Task(
+    "Start Shizuku",
+    done = ui.runs,
+    texts = listOfNotNull(
+        "In the developer options, switch on Wireless debugging.",
+        "Then open Shizuku and tap Start. If that doesn't work, tap Pairing first, like the first time.",
+        ONCE_MORE.takeIf { ui.cameBackWithout },
+    ),
+) {
+    MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions)
+    LinkButton("Open Shizuku", "open_helper", actions::openHelper)
+}
 
 private fun allow(ui: HelperUi, actions: HelperActions) = Task(
     "Let this app use Shizuku",

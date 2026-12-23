@@ -96,7 +96,9 @@ Galaxy S25 Ultra did not go by it. Where it still is, this version removes it.
 
 - Android allows one VPN at a time, so another VPN app and *Cut off apps* cannot be on together.
 - A second copy of an app in Dual Messenger, Secure Folder or a work profile is not cut off.
-- Some bank apps do not open while developer options are on, and Shizuku needs them.
+- UPI in Samsung Wallet and some bank apps do not work while developer options are on, and Shizuku needs them
+  to run. They can be switched off once the calls are cut. The calls stay cut, but Shizuku has to be started
+  again before the app can change anything.
 - While a SIM is off you cannot make calls with it, and no SMS arrives, so no one-time passwords either. UPI
   apps are tied to the SIM and may ask for the number to be verified again.
 - With *Not reachable*, calls to the other SIM are declined if the app is the caller ID app, so those callers

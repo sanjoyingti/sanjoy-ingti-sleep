@@ -1553,8 +1553,14 @@ def helper_gone():
     to_top()
     tap("switch_calls")
     wait_for(text="Calls are not back yet")
+    # The user had switched the developer options off for a bank app.
+    sh("settings put global development_settings_enabled 0")
     tap("set_up_helper")
     check("it only asks to start Shizuku again", wait_for(text="Start Shizuku again"), screen_text())
+    check("and first for the developer options", wait_for("open_about") and not find("open_helper"), screen_text())
+    sh("settings put global development_settings_enabled 1; input keyevent HOME")
+    open_app()
+    check("then it goes on", wait_for("open_helper"), screen_text())
     shot("63_start_again")
     # As if the user had come back too early: Shizuku only starts now.
     start_shizuku()
@@ -1781,7 +1787,7 @@ def pictures():
               "jio_not_cleaned jio_back jio_back_cleaning "
               "cut_ready cut_working cut_check cut_check_airtel cut_done cut_fails cut_fails_too cut_no_helper cut_stuck "
               "cut_back cut_back_no_helper helper_get helper_old helper_developer helper_usb helper_connect helper_allow "
-              "helper_refused helper_again "
+              "helper_refused helper_again helper_again_off "
               "old_divert allow_phone allow allow_shortcut allow_back allow_restricted").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")

@@ -158,10 +158,10 @@ class PreviewActivity : ComponentActivity() {
             "helper_allow", "helper_refused" -> HelperState.NOT_ALLOWED
             else -> HelperState.STOPPED
         },
-        knownHere = scene == "helper_again",
+        knownHere = scene in setOf("helper_again", "helper_again_off"),
         seesPhone = scene != "helper_get",
-        hasDeveloperOptions = scene != "helper_developer",
-        hasUsbDebugging = scene !in setOf("helper_developer", "helper_usb"),
+        hasDeveloperOptions = scene !in setOf("helper_developer", "helper_again_off"),
+        hasUsbDebugging = scene !in setOf("helper_developer", "helper_usb", "helper_again_off"),
         isRefused = scene == "helper_refused",
     )
 
