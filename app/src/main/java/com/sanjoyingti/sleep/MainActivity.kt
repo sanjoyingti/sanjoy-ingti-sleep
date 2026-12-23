@@ -91,8 +91,9 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private var seesContacts by mutableStateOf(false)
     private var seesPhone by mutableStateOf(false)
 
-    /** Accessibility is switched on for this app, so it can press things on the phone's settings pages. */
+    /** Accessibility is switched on for this app, so it can press things now. It switches that off when it is done. */
     private var canPress by mutableStateOf(false)
+    private var hasShortcut by mutableStateOf(false)
     private var beenToAccessibility by mutableStateOf(false)
     private var hasSecondProfile by mutableStateOf(false)
     private var problem by mutableStateOf<String?>(null)
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private var screen by mutableStateOf(Screen.HOME)
     private var explain by mutableStateOf<Explain?>(null)
 
-    /** The setup page was opened by the switch, so calls are stopped like this as soon as it is done. */
+    /** The page that asks for permissions was opened by the switch, so calls are stopped like this after it. */
     private var afterSetup by mutableStateOf<CallMode?>(null)
 
     /** Android is asked for what "Busy" needs in order to start it. */
@@ -176,6 +177,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             }
         }
 
+        lifecycleScope.launch { SimSwitchService.connected.collect(::goOnWith) }
+
         setContent { Content() }
     }
 
@@ -234,6 +237,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             PackageManager.PERMISSION_GRANTED
         seesPhone = lineMonitor.sims.hasAccess
         canPress = SimSwitchService.isAllowed(this)
+        hasShortcut = SimSwitchService.hasShortcut(this)
         hasSecondProfile = getSystemService(UserManager::class.java).userProfiles.size > 1
     }
 
@@ -275,9 +279,10 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                         },
                     )
                     Screen.SETUP -> SetupScreen(
-                        mode = afterSetup ?: state.callMode,
+                        mode = afterSetup ?: state.callMode.takeIf { state.callsStopped },
                         seesPhone = seesPhone,
                         canPress = canPress,
+                        hasShortcut = hasShortcut,
                         cameBackWithout = beenToAccessibility,
                         onAllowPhone = { request(askPhone, Sims.PERMISSION) },
                         onOpenAccessibility = ::openAccessibility,
@@ -335,7 +340,6 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             callsNow = callsNow,
             seesContacts = seesContacts,
             isCallerIdApp = isCallerIdApp,
-            canPress = seesPhone && canPress,
             steps = steps,
             comingBack = comingBack,
             trouble = (work as? Autopilot.Status.Stuck)?.trouble,
@@ -427,6 +431,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     /** Asks for whatever is still missing first; [stopCalls] follows once it is there. */
     private fun startStoppingCalls(mode: CallMode) {
+        readAccess()
         when {
             // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
             mode == CallMode.BUSY -> if (isCallerIdApp) stopCalls(mode) else explain = Explain.BUSY
@@ -447,7 +452,15 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     /** Has the app press whatever is needed to get the phone to where the user wants it now. */
     private fun goThere() {
-        if (seesPhone && canPress && autopilot.isNeeded) autopilot.start() else autopilot.stop()
+        readAccess()
+        when {
+            !autopilot.isNeeded -> autopilot.stop()
+            seesPhone && canPress -> autopilot.start()
+            else -> {
+                autopilot.stop()
+                setUp()
+            }
+        }
     }
 
     override fun allowContacts() {
@@ -486,10 +499,22 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     /** Does what the user wanted in the first place as soon as Android allows it. */
     private fun continueAfterSetup() {
-        val mode = afterSetup ?: return
-        if (screen != Screen.SETUP || !seesPhone || !canPress) return
+        if (screen != Screen.SETUP || !seesPhone) return
+        val mode = afterSetup
+        if (!canPress && (mode != null || autopilot.isNeeded)) return
         leaveSetup()
-        stopCalls(mode)
+        if (mode != null) stopCalls(mode) else goThere()
+    }
+
+    /** The user has just allowed the app to press things, or that has come to an end. */
+    private fun goOnWith(service: SimSwitchService?) {
+        readAccess()
+        when {
+            service == null || screen != Screen.SETUP -> Unit
+            autopilot.pages.value === this -> continueAfterSetup()
+            // Still on Android's accessibility page. There is nothing more to do there.
+            else -> service.comeBack()
+        }
     }
 
     private fun openAccessibility() {

@@ -72,8 +72,6 @@ data class HomeUi(
     val seesContacts: Boolean,
     val isCallerIdApp: Boolean,
 
-    /** The app may press things on the phone's settings pages. */
-    val canPress: Boolean,
     val steps: List<Step>,
     /** Calls are wanted again, and the phone has to be put back to how it was before. */
     val comingBack: Boolean,
@@ -338,10 +336,9 @@ private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
         !ui.callsOn -> {
             Quiet(
                 "For Jio. Its internet stays on, but calls can't get in, so callers should hear that you're not " +
-                    "reachable. The app sets everything up by itself, which takes about a minute. While this " +
+                    "reachable. The app sets everything up for you, which takes about a minute. While this " +
                     "is on, you can't call with Jio, and SMS may not arrive.",
             )
-            if (!ui.canPress) LinkButton("Set it up once", "set_up", actions::setUp)
         }
 
         ui.isDone -> {
@@ -402,10 +399,9 @@ private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
         !ui.callsOn -> {
             val sims = ui.lineNames.values.toList().inWords().ifEmpty { "your SIMs" }
             Quiet(
-                "The app switches $sims off by itself, and callers hear that the phone is switched off. " +
+                "The app switches $sims off for you, and callers hear that the phone is switched off. " +
                     "Wi-Fi keeps working, without flight mode. Meanwhile you can't make calls or get SMS.",
             )
-            if (!ui.canPress) LinkButton("Set it up once", "set_up", actions::setUp)
         }
 
         ui.isDone -> Quiet(
@@ -429,11 +425,7 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
 
     // The access point comes first, so as long as that is not done, it is what the app is stuck at.
     val atPoint = ui.steps.firstOrNull { !it.done } is PointStep
-    val problem = when {
-        !ui.canPress -> "The app may no longer press things on the phone's settings pages. Allow it again, or do it by hand."
-        ui.trouble != null -> ui.trouble.inWords(ui.lineNames, ui.comingBack)
-        else -> null
-    }
+    val problem = ui.trouble?.inWords(ui.lineNames, ui.comingBack)
     val hint = when {
         problem == null -> null
         atPoint && ui.comingBack && ui.trouble?.why != Why.NO_JIO -> {
@@ -445,13 +437,10 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     }
     if (problem != null) Warning(listOfNotNull(problem, hint).joinToString(" "))
     Actions {
-        if (ui.canPress) MainButton("Try again", "try_again", onClick = actions::tryAgain)
-        else MainButton("Allow it", "set_up", onClick = actions::setUp)
+        MainButton(if (ui.trouble == null) "Carry on" else "Try again", "try_again", onClick = actions::tryAgain)
         if (atPoint && ui.trouble?.why != Why.NO_JIO) LinkButton("Open access points", "open_points", actions::openAccessPoints)
         else LinkButton("Open SIM page", "open_sims", actions::openSimPage)
-        if (ui.canPress && !ui.trouble?.page.isNullOrEmpty()) {
-            LinkButton("Copy details", "copy_details", actions::copyDetails)
-        }
+        if (!ui.trouble?.page.isNullOrEmpty()) LinkButton("Copy details", "copy_details", actions::copyDetails)
     }
 }
 
@@ -479,8 +468,8 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
     val sim = names[slot]?.let { "the $it SIM" } ?: "the SIM"
     return when (why) {
         Why.NO_SERVICE ->
-            "Android has not started the app's accessibility service. Switch it off and on again in the " +
-                "accessibility settings, then try again."
+            "The app could not press anything, because Android has not started it for that. Switch it off and on " +
+                "again in the accessibility settings, then try again."
 
         // Two people with a Galaxy S21 had this after both SIMs were off, and this helped them.
         Why.NO_PAGE -> if (comingBack) {

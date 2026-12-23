@@ -22,7 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
  * The eyes and hands of [Autopilot] on the phone's pages for SIMs and access points. Android gives apps no
  * other way to change anything there.
  *
- * It does nothing by itself. The screen is only read while [Autopilot] asks for [pieces].
+ * It does nothing by itself. The screen is only read while [Autopilot] asks for [pieces], and when that is
+ * done, [Autopilot] switches the service off.
  *
  * Its name stays, whatever else it learns to press: Android would take one with another name for a new
  * service, and the user would have to allow it again.
@@ -160,13 +161,18 @@ class SimSwitchService : AccessibilityService() {
         /** The running service. Null for a moment after the app starts, even if it is allowed. */
         val connected: StateFlow<SimSwitchService?> = _connected
 
-        fun isAllowed(context: Context): Boolean {
+        fun isAllowed(context: Context): Boolean = isListed(context, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+
+        /** Holding both volume buttons switches this service on, because the user has chosen it for that. */
+        fun hasShortcut(context: Context): Boolean = isListed(context, VOLUME_BUTTONS)
+
+        private const val VOLUME_BUTTONS = "accessibility_shortcut_target_service"
+
+        private fun isListed(context: Context, setting: String): Boolean {
             val own = ComponentName(context, SimSwitchService::class.java)
-            val allowed = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-            )
-            return allowed.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == own }
+            // Apps may read both, but a phone maker could see that differently.
+            val names = runCatching { Settings.Secure.getString(context.contentResolver, setting) }.getOrNull()
+            return names.orEmpty().split(':').any { ComponentName.unflattenFromString(it) == own }
         }
     }
 }

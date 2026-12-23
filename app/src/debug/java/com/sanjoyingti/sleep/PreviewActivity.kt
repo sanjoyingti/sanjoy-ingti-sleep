@@ -33,7 +33,6 @@ class PreviewActivity : ComponentActivity() {
         callsNow = CallsNow.RINGING,
         seesContacts = true,
         isCallerIdApp = true,
-        canPress = true,
         steps = emptyList(),
         comingBack = false,
         trouble = null,
@@ -88,13 +87,14 @@ class PreviewActivity : ComponentActivity() {
         enableEdgeToEdge()
         val scene = intent.getStringExtra("scene").orEmpty()
         setContent {
-            if (scene.startsWith("setup")) {
+            if (scene.startsWith("allow")) {
                 SleepTheme(Quietness.NONE) {
                     SetupScreen(
-                        mode = CallMode.NOT_REACHABLE,
-                        seesPhone = scene != "setup",
-                        canPress = scene == "setup_ready",
-                        cameBackWithout = scene == "setup_restricted",
+                        mode = CallMode.NOT_REACHABLE.takeUnless { scene == "allow_back" },
+                        seesPhone = scene != "allow_phone",
+                        canPress = false,
+                        hasShortcut = scene in setOf("allow_shortcut", "allow_back"),
+                        cameBackWithout = scene == "allow_restricted",
                         onAllowPhone = {},
                         onOpenAccessibility = {},
                         onOpenAppInfo = {},
@@ -114,7 +114,6 @@ class PreviewActivity : ComponentActivity() {
         "contacts_ring" -> base.copy(callsOn = true, seesContacts = false, callsNow = CallsNow.CONTACTS_RING)
         "role_lost" -> base.copy(callsOn = true, isCallerIdApp = false)
         "second_profile" -> base.copy(appsOn = true, appsSettled = true, secondProfile = true)
-        "off_not_set_up" -> base.copy(mode = CallMode.SWITCHED_OFF, canPress = false)
         "off_ready" -> base.copy(mode = CallMode.SWITCHED_OFF)
         "off_working" -> off(jio = true, airtel = false, working = true)
         "off_done" -> off(jio = false, airtel = false, working = false)
@@ -123,9 +122,8 @@ class PreviewActivity : ComponentActivity() {
             .copy(trouble = trouble(1, Why.NO_CHANGE), callsNow = CallsNow.STOPPED)
         "back_working" -> back(jio = true, airtel = false, working = true)
         "back_stuck" -> back(jio = false, airtel = false, working = false).copy(trouble = trouble(0, Why.NO_PAGE))
-        "back_not_allowed" -> back(jio = false, airtel = false, working = false).copy(canPress = false)
+        "back_waiting" -> back(jio = false, airtel = false, working = false)
         "back_done" -> back(jio = true, airtel = true, working = false)
-        "quiet_not_set_up" -> base.copy(mode = CallMode.NOT_REACHABLE, canPress = false)
         "quiet_ready" -> base.copy(mode = CallMode.NOT_REACHABLE)
         "quiet_working" -> quiet(QuietPoint.TOUCHED, reconnect = false, working = true)
             .copy(isCallerIdApp = false, callsNow = CallsNow.RINGING)
@@ -142,7 +140,7 @@ class PreviewActivity : ComponentActivity() {
         "reachable_working" -> reachable(QuietPoint.SELECTED, working = true)
         "reachable_stuck" -> reachable(QuietPoint.SELECTED, working = false).copy(trouble = trouble(0, Why.STUCK, "delete"))
         "reachable_not_reconnected" -> reachable(QuietPoint.GONE, working = false).copy(trouble = trouble(0, Why.NO_CHANGE))
-        "sims_unknown" -> off(jio = true, airtel = true, working = false).copy(steps = emptyList(), canPress = false)
+        "sims_unknown" -> off(jio = true, airtel = true, working = false).copy(steps = emptyList())
         "old_divert" -> base.copy(mode = CallMode.SWITCHED_OFF, oldDiverts = listOf("Airtel"))
         else -> base
     }

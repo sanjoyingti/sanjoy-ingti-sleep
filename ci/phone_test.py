@@ -450,7 +450,7 @@ def prepare():
         for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
             sh(f"pm grant {PKG} android.permission.{permission}")
         sh(f"cmd role add-role-holder android.app.role.CALL_SCREENING {PKG}")
-        allow_accessibility()
+        choose_shortcut()
 
 
 @section("First look")
@@ -682,10 +682,10 @@ def set_up():
     open_app()
     to_top()
     tap("mode_switched_off")
-    check("it says that the app does it by itself", wait_for(text="switches .* off by itself"), screen_text())
-    shot("14_switched_off_not_set_up")
+    check("it says what the app does", wait_for(text="The app switches .* off for you"), screen_text())
+    shot("14_switched_off")
     tap("switch_calls")
-    check("the setup page opens", wait_for("allow_phone"))
+    check("the page with what the app needs opens", wait_for("allow_phone"))
     shot("15_setup")
     tap("allow_phone", scroll=False)
     wait_for(text="(?i)make and manage phone calls")
@@ -708,10 +708,56 @@ def inside():
           re.findall(r'"(\w+)"(?: value="|>)([^"<]*)', sh(f"cat /data/data/{PKG}/shared_prefs/sleep.xml")), flush=True)
 
 
+SERVICE = f"{PKG}/{PKG}.calls.SimSwitchService"
+
+
 def allow_accessibility():
-    """Android only lets a person do this. After that, the app may press things on the phone's settings pages."""
-    sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.calls.SimSwitchService; "
-       "settings put secure accessibility_enabled 1")
+    """What a person does on Android's accessibility page."""
+    sh(f"settings put secure enabled_accessibility_services {SERVICE}; settings put secure accessibility_enabled 1")
+
+
+def choose_shortcut():
+    """What a person chooses once: holding both volume buttons switches accessibility on for this app."""
+    sh(f"settings put secure accessibility_shortcut_target_service {SERVICE}; "
+       "settings put secure accessibility_shortcut_dialog_shown 1")
+
+
+def may_press():
+    """Whether the app may press things now."""
+    return SERVICE in sh("settings get secure enabled_accessibility_services")
+
+
+def payments_work():
+    """Google Pay does not let anyone pay while an app from outside the Play Store may press things."""
+    said = sh(f"CLASSPATH={TOOLS} app_process / PayCheck")
+    if "that is all" not in said:
+        print("  ", said[-500:], flush=True)
+    return "that is all" in said and PKG not in said
+
+
+def allow():
+    """The app asks for this each time it has to press something."""
+    if not wait_for(text="Hold both volume buttons for 3 seconds"):
+        raise AssertionError("the app does not ask to be allowed")
+    # From here on without reading the screen: that would switch accessibility off again for a moment.
+    sh("input keycombination -t 3500 VOLUME_UP VOLUME_DOWN")
+
+
+def until_back(seconds=60):
+    """Waits until the app has done its work and is on the screen again."""
+    wait_until(says_so_on_top, 20)
+    done = wait_until(lambda: in_front(MAIN) and not says_so_on_top(), seconds)
+    pause(2)
+    return done
+
+
+def switch_calls():
+    """Taps the switch, and allows the app to press what is needed unless it still may."""
+    to_top()
+    asks = not may_press()
+    tap("switch_calls")
+    if asks:
+        allow()
 
 
 def reminders():
@@ -723,9 +769,16 @@ def android_page():
     make_samsung_pages()
     print("  SIMs:", sims())
     check("before: the SIM is on", sim_is_on())
-    allow_accessibility()
-    # From here on without reading the screen: that would switch the service off again.
-    sh(f"am start -W -n {PKG}/.MainActivity")
+    # The long way, as someone does it who uses this for the first time.
+    tap("open_accessibility")
+    pause(3)
+    tap(text="^Sanjoy ingti sleep$")
+    pause(1.5)
+    tap(text="^Use Sanjoy ingti sleep$")
+    wait_for(text="^Allow$")
+    shot("15_android_asks_accessibility")
+    tap(text="^Allow$", scroll=False)
+    # From here on without reading the screen: that would switch accessibility off again for a moment.
     film("16_going_off", 12)
     check("once it is allowed, the SIM goes off by itself", wait_until(lambda: not sim_is_on(), 60), sims())
 
@@ -739,9 +792,11 @@ def android_page():
     shot("17_not_confirmed")
     sim_tool("power", "true")
     print("  ", sims())
-    to_top()
-    tap("switch_calls")
+    choose_shortcut()
+    switch_calls()
+    check("the app comes back again", until_back())
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=40), screen_text())
+    check("payments work again", payments_work())
 
 
 def page_log():
@@ -771,7 +826,7 @@ def samsung_page():
     open_app()
     to_top()
     tap("mode_switched_off")
-    tap("switch_calls")
+    switch_calls()
     film("20_samsung_off", 8)
     check("it presses the switch of SIM 1 and says yes", wait_until(lambda: "SIM 1 off" in page_log(), 40), page_log())
     asks = "GrantPermissionsActivity"
@@ -788,12 +843,14 @@ def samsung_page():
     to_top()
     shot("21_samsung_off")
     check("the internet still works", reaches(uid("com.android.chrome")))
+    check("payments work while the SIM is off", payments_work())
     check("a reminder says that the SIMs are off", "Your SIMs are switched off" in reminders(), reminders())
 
     # This time with the button on the reminder. The SIM needs longer than the phone waits before it
     # switches the screen off.
     sh("settings put global sim_page_seconds 25; svc power stayon false; settings put system screen_off_timeout 15000")
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {PKG}/.MainActivity")
+    allow()
     film("22_samsung_on", 8)
     check("the button on the reminder switches it on again", wait_until(lambda: "SIM 1 on" in page_log(), 40), page_log())
     check("a line on the screen says what is going on", says_so_on_top())
@@ -813,8 +870,7 @@ def samsung_page():
     # A page on which the SIM never changes.
     sh("settings put global sim_page_stubborn 1")
     open_app()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     pause(70)
     check("the app comes back when it does not work", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     check("it says that the SIM is still on", wait_for(text="The .* SIM is still on"), screen_text())
@@ -823,8 +879,8 @@ def samsung_page():
     shot("23_stuck")
     sh("settings delete global sim_page_stubborn")
     adb("uninstall", SIM_PAGE)
-    to_top()
-    tap("switch_calls")
+    switch_calls()
+    check("the app comes back once more", until_back())
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=40), screen_text())
 
 
@@ -840,7 +896,7 @@ def pressed():
 
 def at_work_until_done(name, seconds=120):
     """The app's own line is on the screen for as long as it is at work."""
-    started = wait_until(says_so_on_top, 20)
+    started = wait_until(says_so_on_top, 20) and may_press()
     film(name, 14)
     done = wait_until(lambda: in_front(MAIN) and not says_so_on_top(), seconds)
     pause(2)
@@ -857,7 +913,7 @@ def not_reachable(look):
     tap("mode_not_reachable")
     check("it says what it does and that it is for Jio", wait_for(text="For Jio.*internet stays on"), screen_text())
     shot(f"30_{look}_ready")
-    tap("switch_calls")
+    switch_calls()
     check("the app does its work and comes back", at_work_until_done(f"31_{look}_there"), pressed())
     log = pressed()
     check("every press was needed and right", [l.split(" {")[0] for l in log] == WAY_THERE, log)
@@ -872,6 +928,7 @@ def not_reachable(look):
     shot(f"32_{look}_done")
     check("a reminder says so", "Jio is not reachable for calls" in reminders(), reminders())
     check("the internet still works", reaches(uid("com.android.chrome")))
+    check("payments work while Jio is not reachable", payments_work())
 
     # The virtual phone's calls do not come in the way Jio's do, so here one still gets through.
     rang, declined = ring(CALLER)
@@ -882,6 +939,10 @@ def not_reachable(look):
 
     fresh_log()
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {MAIN}")
+    check("it says what is to be allowed and why", wait_for(text="Google Pay and other payment apps don't work while it's on"),
+          screen_text())
+    shot(f"33_{look}_asks")
+    allow()
     check("from the reminder, everything is put back", at_work_until_done(f"34_{look}_back"), pressed())
     check("every press was needed and right", pressed() == WAY_BACK, pressed())
     inside()
@@ -889,6 +950,7 @@ def not_reachable(look):
     check("the reminder is gone", "Jio" not in reminders() and "SIM" not in reminders(), reminders())
     rang, declined = ring(CALLER)
     check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
+    check("payments work again", payments_work())
 
 
 @section("Not reachable, on Samsung's pages of Android 16")
@@ -901,15 +963,14 @@ def points_16():
     sh("settings put global points_refuse 1")
     fresh_log()
     open_app()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     check("the app comes back when the phone refuses", at_work_until_done("35_refused"), pressed())
     check("it passes on what the phone says", wait_for(text="It says: Carrier does not allow adding APNs of type ims.$"), screen_text())
     check("the SIM was left alone", not [l for l in pressed() if "SIM" in l or "select" in l], pressed())
     to_top()
     shot("36_refused")
     sh("settings delete global points_refuse")
-    tap("switch_calls")
+    switch_calls()
     at_work_until_done("37_undo")
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
 
@@ -919,14 +980,12 @@ def points_16():
     sh("input keyevent HOME")
     fresh_log()
     open_app()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     check("an entry typed in by hand is put right and used", at_work_until_done("38_swallowed"), pressed())
     check("it stays the only one", [l.split(" {")[0] for l in pressed()] == ["APN save", "SIM 1 off", "SIM 1 on"], pressed())
     fresh_log()
     open_app()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     check("the way back brings Jio's own entry back", at_work_until_done("39_reset"), pressed())
     check("by resetting the list", pressed() == ["APN reset", "APN select Jio 4G", "SIM 1 off", "SIM 1 on"], pressed())
     check("everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
@@ -942,8 +1001,7 @@ def points_15():
     sh("settings put global sim_page_stubborn 1")
     fresh_log()
     open_app()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     check("the app comes back when the SIM does not change", at_work_until_done("35_15_stubborn", 150), pressed())
     check("it says what is left and how else it can be done",
           wait_for(text="Or restart the phone, which also reconnects Jio"), screen_text())
@@ -951,8 +1009,7 @@ def points_15():
     sh(f"am broadcast -a android.intent.action.BOOT_COMPLETED -n {PKG}/.StartupReceiver")
     check("after a restart of the phone that is done", wait_for(text="Jio has reconnected"), screen_text())
     sh("settings delete global sim_page_stubborn")
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     at_work_until_done("37_15_undo")
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
 
@@ -961,6 +1018,62 @@ def points_15():
     adb("uninstall", SIM_PAGE)
     open_app()
     to_top()
+    tap("mode_busy")
+
+
+@section("Giving the permission back")
+def permission():
+    """Payment apps do not work while the app may press things, so it keeps that no longer than it has to."""
+    install(make_samsung_pages())
+    sim_tool("name", "Jio")
+    sh("settings put global points_look 16")
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    allow_accessibility()
+    pause(50)
+    check("allowed before it is needed, the app waits for a while", may_press())
+    fresh_log()
+    switch_calls()
+    check("then it does not ask any more", at_work_until_done("43_allowed_before"), pressed())
+    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
+    check("payments work as soon as it is done", payments_work())
+    open_app()
+    switch_calls()
+    check("and back", until_back(90) and payments_work(), pressed())
+
+    sh("settings put global points_refuse 1")
+    open_app()
+    switch_calls()
+    check("the app gets stuck", until_back(90) and wait_for("try_again"), screen_text())
+    check("for the moment it may go on pressing, to try again", may_press())
+    check("but not for long", wait_until(lambda: not may_press(), 150))
+    check("so payments work even then", payments_work())
+    sh("settings delete global points_refuse")
+    fresh_log()
+    tap("try_again")
+    allow()
+    check("trying again works", at_work_until_done("44_try_again"), pressed())
+    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
+
+    # The user sees what the app wants to be allowed, and changes their mind.
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("the page opens", wait_for("open_accessibility"))
+    sh("input keyevent BACK")
+    check("without it, the app says that calls are not back", wait_for(text="Calls are not back yet"), screen_text())
+    to_top()
+    shot("45_not_allowed")
+    fresh_log()
+    tap("try_again")
+    allow()
+    check("it can be made up for", at_work_until_done("46_carry_on") and pressed() == WAY_BACK, pressed())
+    check("everyone can call again", wait_for(text="Everyone can reach you"), screen_text())
+    check("and payments work", payments_work())
+    sh("settings delete global points_look")
+    sim_tool("name", "T-Mobile")
+    adb("uninstall", SIM_PAGE)
     tap("mode_busy")
 
 
@@ -976,17 +1089,21 @@ def update():
     runs = lambda: "label=Sanjoy" in sh("dumpsys accessibility | grep -A6 'Bound services'")
     check("Android runs its accessibility service", wait_until(runs, 30), sh("dumpsys accessibility | grep -A6 'Bound services'"))
     sh("input keyevent HOME")
-    check("this version installs over it", "Success" in install(sys.argv[1]))
-    check("the service runs again without being allowed anew", wait_until(runs, 40), sh("dumpsys accessibility | grep -A6 'Bound services'"))
-
     install(make_samsung_pages())
+    check("this version installs over it", "Success" in install(sys.argv[1]))
+    check("Android runs its service again", wait_until(runs, 40), sh("dumpsys accessibility | grep -A6 'Bound services'"))
+    check("as long as that is so, payments do not work", not payments_work())
+    check("without being opened, the app gives the permission back", wait_until(lambda: not may_press(), 150))
+    check("then payments work", payments_work())
+
+    choose_shortcut()
     sim_tool("name", "Jio")
     fresh_log()
     open_app()
     to_top()
     tap("mode_not_reachable")
-    tap("switch_calls")
-    check("\"Not reachable\" works at once", at_work_until_done("40_updated"), pressed())
+    switch_calls()
+    check("\"Not reachable\" works", at_work_until_done("40_updated"), pressed())
     check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
     check("it does not claim that nobody can call", wait_for(text="Jio is set to not reachable"), screen_text())
     shot("41_may_ring")
@@ -1000,8 +1117,7 @@ def update():
     check("once it may decline calls, it says that they are stopped", wait_for(text="Phone calls are stopped"), screen_text())
     check("Jio is still set to not reachable", wait_for(text="Jio has reconnected"), screen_text())
     fresh_log()
-    to_top()
-    tap("switch_calls")
+    switch_calls()
     check("everything is put back", at_work_until_done("42_back") and pressed() == WAY_BACK, pressed())
     check("everyone can call again", wait_for(text="Everyone can reach you"), screen_text())
     sim_tool("name", "T-Mobile")
@@ -1189,11 +1305,11 @@ def pictures():
     if len(sys.argv) < 3:
         return
     check("the debug build installs", "Success" in install(sys.argv[2]))
-    scenes = ("home both_busy contacts_ring role_lost second_profile off_not_set_up off_ready off_working off_done "
-              "off_stuck off_busy_meanwhile back_working back_stuck back_not_allowed back_done sims_unknown "
-              "quiet_not_set_up quiet_ready quiet_working quiet_done quiet_others_ring quiet_call_came_in quiet_stuck "
+    scenes = ("home both_busy contacts_ring role_lost second_profile off_ready off_working off_done "
+              "off_stuck off_busy_meanwhile back_working back_stuck back_waiting back_done sims_unknown "
+              "quiet_ready quiet_working quiet_done quiet_others_ring quiet_call_came_in quiet_stuck "
               "quiet_refused quiet_not_reconnected reachable_working reachable_stuck reachable_not_reconnected "
-              "old_divert setup setup_second setup_restricted setup_ready").split()
+              "old_divert allow_phone allow allow_shortcut allow_back allow_restricted").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
         pause(1.6)
@@ -1220,7 +1336,7 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, points_16, points_15, the_trick, shapes, takeover, old_divert, update,
+             set_up, android_page, samsung_page, points_16, points_15, permission, the_trick, shapes, takeover, old_divert, update,
              pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:

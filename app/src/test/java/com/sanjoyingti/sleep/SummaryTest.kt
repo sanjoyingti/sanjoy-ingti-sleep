@@ -26,7 +26,6 @@ class SummaryTest {
         callsNow = now,
         seesContacts = true,
         isCallerIdApp = true,
-        canPress = true,
         steps = emptyList(),
         comingBack = false,
         trouble = null,

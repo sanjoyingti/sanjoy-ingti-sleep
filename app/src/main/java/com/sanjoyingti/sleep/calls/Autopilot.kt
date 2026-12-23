@@ -15,6 +15,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,6 +34,10 @@ interface Pages {
 /**
  * Gets the phone to where the user wants it by pressing its own settings pages: the switches of the SIMs
  * and the access points of the Jio SIM. [Plan] says what comes next.
+ *
+ * It needs the accessibility permission for that, and keeps it no longer than necessary: payment apps such
+ * as Google Pay refuse to work while an app from outside the Play Store has it. So it goes back as soon as
+ * everything is done, and the user allows it anew the next time.
  */
 class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
@@ -53,6 +59,25 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
     val isNeeded: Boolean get() = Plan.next(context.store.now, sims.slotsOn().orEmpty()) != null
 
+    init {
+        scope.launch { giveBackWhenIdle() }
+    }
+
+    /** Allowed, but with nothing to press: that is so after an update, or when the user has allowed it too early. */
+    private suspend fun giveBackWhenIdle() =
+        combine(SimSwitchService.connected, status) { service, status -> service.takeUnless { status is Status.Working } }
+            .collectLatest { idle ->
+                if (idle == null) return@collectLatest
+                delay(IDLE_FOR)
+                idle.disableSelf()
+            }
+
+    private suspend fun giveBack() {
+        // This app has just been told to come to the front, and only while it is allowed to press may it do that.
+        withTimeoutOrNull(SCREEN_PATIENCE) { pages.filterNotNull().first() }
+        SimSwitchService.connected.value?.disableSelf()
+    }
+
     /** Starts over if it is already at work, because then the user has changed their mind. */
     fun start() {
         job?.cancel()
@@ -66,7 +91,8 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
                 // The user would rather know than have the app close in the middle of it.
                 Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
             }
-            if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
+            if (trouble == null) giveBack()
+            else Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
             _status.value = trouble?.let(Status::Stuck) ?: Status.Idle
         }
     }
@@ -232,6 +258,9 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         const val SERVICE_PATIENCE = 10_000L
         const val SCREEN_PATIENCE = 10_000L
         const val CLOSES_WITHIN = 3_000L
+
+        /** Long enough to open the app and start, or to try again. */
+        const val IDLE_FOR = 120_000L
 
         /** How far a switch may be above or below the name of its SIM, in dp. */
         const val SWITCH_REACH = 44
