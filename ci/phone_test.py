@@ -1564,7 +1564,8 @@ def helper_gone():
     tap("switch_calls")
     wait_for(text="Calls are not back yet")
     # The user had switched the developer options off for a bank app.
-    sh("settings put global development_settings_enabled 0")
+    sh("settings put global development_settings_enabled 0; input keyevent HOME")
+    open_app()
     tap("set_up_helper")
     check("it only asks to start Shizuku again", wait_for(text="Start Shizuku again"), screen_text())
     check("and first for the developer options", wait_for("open_about") and not find("open_helper"), screen_text())
