@@ -1470,6 +1470,7 @@ def keep_internet():
     sh(f"pm grant {PKG} {'moe.shizuku.manager.permission.API_V23'}")
     if not sh("pidof shizuku_server"):
         start_shizuku()
+        sh("input keyevent HOME")
     check("the phone has its connection for calls", ask_for_calls(), sh("cat /data/local/tmp/calls.txt"))
     fresh_log()
     open_app()
