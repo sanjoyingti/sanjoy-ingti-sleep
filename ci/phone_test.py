@@ -1538,6 +1538,7 @@ def keep_internet():
 
 @section("Not reachable, with Shizuku gone")
 def helper_gone():
+    with_jio()
     with_jio_points()
     ask_for_calls()
     check("cut", cut(), screen_text())
