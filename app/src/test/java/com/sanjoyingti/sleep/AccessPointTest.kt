@@ -37,6 +37,12 @@ private class PretendPages(
     /** The page "Mobile networks" comes first. */
     private val startsFurtherUp: Boolean = false,
     private val refusal: String? = null,
+    /** The buttons of a question do not have Android's own names. */
+    private val namesButtons: Boolean = true,
+    /** Every page offers to scroll, although there is nothing to scroll to. */
+    private val pretendsToScroll: Boolean = false,
+    /** Android does not tell which texts of the form are in one row. */
+    private val hasRows: Boolean = true,
     /** Questions open on the form itself and not in a window above it. */
     private val sameWindow: Boolean = false,
     /** How this phone writes "IPv4/IPv6". */
@@ -72,6 +78,7 @@ private class PretendPages(
     private var editing: Entry? = null
     private var form: MutableMap<String, String>? = null
     private var top = 0
+    private var listTop = 0
 
     private var popup: Popup? = null
     private var typed = ""
@@ -134,7 +141,7 @@ private class PretendPages(
     }
 
     private fun add(
-        text: String? = null, label: String? = null, id: String? = null, window: Int, row: Int = -1, y: Int, x: Int = 80,
+        text: String? = null, label: String? = null, id: String? = null, window: Int, row: Int = 0, y: Int, x: Int = 80,
         width: Int = 600, isSwitch: Boolean = false, checked: Boolean = false, enabled: Boolean = true, selected: Boolean = false,
         editable: Boolean = false, below: Boolean = false, above: Boolean = false, scroll: (Boolean) -> Unit = {}, press: (() -> Unit)? = null,
     ) {
@@ -142,8 +149,8 @@ private class PretendPages(
         pieces += Piece(
             id, text, isSwitch, checked, enabled, y, y + 60,
             press = Press { asFinger -> if (asFinger || !wantsFinger) act(); true },
-            label = label, selected = selected, clickable = press != null && row == -1, editable = editable,
-            goesDown = below, goesUp = above, window = window, row = if (row == -1) ++rows else row, left = x, right = x + width,
+            label = label, selected = selected, clickable = press != null && row == 0, editable = editable,
+            goesDown = below, goesUp = above, window = window, row = if (row == 0) ++rows else row, left = x, right = x + width,
             hands = object : Hands {
                 override fun pressRow(): Boolean { if (!wantsFinger) act(); return true }
                 override fun write(text: String): Boolean { typed = text; return true }
@@ -165,16 +172,22 @@ private class PretendPages(
         add(label = "Navigate up", window = window, y = 200, x = 20, width = 100) { wrong += "Navigate up" }
         add("Access Point Names", window = window, y = 200, x = 140)
         add(label = "Add".takeIf { icons }, window = window, y = 200, x = 1150, width = 110) {
-            later { form = blank(); editing = null; top = 0 }
+            later { form = blank(); editing = null; top = 0; listTop = 0 }
         }
         add(label = "More options", window = window, y = 200, x = 1270, width = 110) {
             later { popup = Popup.Menu(listOf("Reset to default")) }
+        }
+        if (pretendsToScroll) add(window = window, y = 380, below = true, above = true)
+        if (list.size > ENTRIES) {
+            add(window = window, y = 380, below = listTop < list.size - ENTRIES, above = listTop > 0, scroll = { down ->
+                later { listTop = (listTop + if (down) ENTRIES - 1 else 1 - ENTRIES).coerceIn(0, list.size - ENTRIES) }
+            })
         }
         if (tabs) {
             add("Jio", window = window, y = 340, x = 80, width = 500, selected = list === jio) { later { list = jio } }
             add("Airtel", window = window, y = 340, x = 720, width = 500, selected = list === airtel) { later { list = airtel } }
         }
-        list.forEachIndexed { i, entry ->
+        list.drop(listTop).take(ENTRIES).forEachIndexed { i, entry ->
             val y = 520 + 240 * i
             val select = { later { if (list === airtel) wrong += "selected on Airtel"; list.forEach { it.on = it === entry }; history += "select ${entry.name}" } }
             val open = { later { form = entry.fields.toMutableMap(); editing = entry; top = 0 } }
@@ -200,11 +213,12 @@ private class PretendPages(
             if (editing != null && canDelete) add("Delete", window = window, y = 2900, x = 500, width = 200) { delete() }
             add("Save", window = window, y = 2900, x = 800, enabled = fields["Name"] != null && fields["APN"] != null) { save() }
         }
-        add(window = window, y = 380, below = top < FIELDS.size - ROWS, above = top > 0, scroll = { down ->
+        val more = top < FIELDS.size - ROWS
+        add(window = window, y = 380, below = more || pretendsToScroll, above = top > 0 || pretendsToScroll, scroll = { down ->
             later { top = (top + if (down) ROWS - 1 else 1 - ROWS).coerceIn(0, FIELDS.size - ROWS) }
         })
         FIELDS.drop(top).take(ROWS).forEachIndexed { i, field ->
-            val row = ++rows
+            val row = if (hasRows) ++rows else -1
             add(field, window = window, row = row, y = 400 + 260 * i) { open(field) }
             // The value of the last row is hidden behind the edge of the page.
             if (i < ROWS - 1) add(fields[field] ?: "Not set", window = window, row = row, y = 470 + 260 * i) { open(field) }
@@ -261,7 +275,9 @@ private class PretendPages(
             is Popup.Question -> {
                 add(popup.words, window = 0, y = 2000)
                 add("Cancel", id = "android:id/button2", window = 0, y = 2300) { wrong += "Cancel" }
-                add("Yes", id = "android:id/button1", window = 0, y = 2300, x = 800) { later { close(); popup.yes() } }
+                add(popup.words.substringBefore(' '), id = "android:id/button1".takeIf { namesButtons }, window = 0, y = 2300, x = 800) {
+                    later { close(); popup.yes() }
+                }
             }
             is Popup.Notice -> {
                 add(popup.words, window = 0, y = 2000)
@@ -301,8 +317,9 @@ private class PretendPages(
     }
 
     companion object {
-        /** How many rows fit on the screen. */
+        /** How many rows of the form and how many entries of the list fit on the screen. */
         const val ROWS = 9
+        const val ENTRIES = 8
         val FIELDS = listOf(
             "Name", "APN", "Proxy", "Port", "Username", "Password", "Server", "MMSC", "MMS proxy", "MMS port", "MCC", "MNC",
             "Authentication type", "APN type", "APN protocol", "APN roaming protocol", "Enable/disable APN", "Bearer",
@@ -463,8 +480,8 @@ class AccessPointPresserTest {
 
     @Test
     fun `it agrees when the phone asks before deleting`() {
-        for (look in Look.entries) {
-            val phone = PretendPages(look, asksBeforeDeleting = true)
+        for (look in Look.entries) for (names in listOf(true, false)) {
+            val phone = PretendPages(look, asksBeforeDeleting = true, namesButtons = names)
             assertNull(phone.use())
             assertNull(phone.drop())
             assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
@@ -495,6 +512,36 @@ class AccessPointPresserTest {
         ))
         assertEquals(Why.OTHER_SIM, phone.use()?.why)
         assertEquals(emptyList<String>(), phone.history + phone.wrong + phone.touched)
+    }
+
+    @Test
+    fun `lists that only pretend to scroll and forms without rows do not stop it`() {
+        for (look in Look.entries) for (phone in listOf(
+            PretendPages(look, pretendsToScroll = true),
+            PretendPages(look, hasRows = false),
+        )) {
+            assertNull(phone.use())
+            assertQuietIsRight(phone)
+            assertTrue("$look took ${phone.now()} ms", phone.now() < 45_000)
+            assertNull(phone.drop())
+            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
+            assertEquals(emptyList<String>(), phone.wrong)
+        }
+    }
+
+    @Test
+    fun `in a list longer than the screen the entry is found, new or old`() {
+        for (look in Look.entries) {
+            val others = (1..14).map { i ->
+                PretendPages.Entry(mutableMapOf("Name" to "Test $i", "APN" to "test$i"))
+            }
+            val phone = PretendPages(look, jio = (listOf(PretendPages.jioEntry(on = true)) + others).toMutableList())
+            assertNull(phone.use())
+            assertQuietIsRight(phone)
+            assertEquals(16, phone.jio.size)
+            assertNull(phone.use())
+            assertEquals(16, phone.jio.size)
+        }
     }
 
     @Test

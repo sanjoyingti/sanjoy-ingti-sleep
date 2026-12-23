@@ -94,9 +94,13 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
     /** The button below the form, or the item in its menu. */
     val save: Piece? get() = front.firstOrNull { it.says("Save") && it.enabled }
 
-    val delete: Piece? get() = front.firstOrNull { it.startsLike("Delete") && it.enabled }
+    val delete: Piece? get() = button("Delete")
 
-    val reset: Piece? get() = front.firstOrNull { it.startsLike("Reset to default") && it.enabled }
+    val reset: Piece? get() = button("Reset to default")
+
+    /** The shortest one, because a question like "Delete access point?" begins with the same word as its button. */
+    private fun button(words: String): Piece? = front.filter { it.startsLike(words) && it.enabled }
+        .minByOrNull { (it.text ?: it.label).orEmpty().length }
 
     /** The menu of the form is open. */
     val isFormMenu: Boolean get() = !isForm && input == null && (save != null || front.any { it.says("Discard") })
@@ -118,7 +122,13 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
     /** What is filled in for a field: empty when nothing is, and null when it cannot be seen. */
     fun value(field: String): String? {
         val title = title(field) ?: return null
-        val value = front.firstOrNull { it.row == title.row && it !== title && !it.text.isNullOrBlank() } ?: return null
+        val texts = front.filter { it !== title && !it.text.isNullOrBlank() }
+        val value = if (title.row >= 0) {
+            texts.firstOrNull { it.row == title.row }
+        } else {
+            // It is in no row that can be pressed as a whole, so the value is what stands right below.
+            texts.filter { it.top >= title.middle && it.top - title.bottom < reach / 2 }.minByOrNull { it.top }
+        } ?: return null
         return value.text!!.trim().takeUnless { it.equals("Not set", ignoreCase = true) }.orEmpty()
     }
 

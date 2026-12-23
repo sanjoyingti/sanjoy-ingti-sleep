@@ -436,7 +436,7 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     }
     val hint = when {
         problem == null -> null
-        atPoint && ui.comingBack -> {
+        atPoint && ui.comingBack && ui.trouble?.why != Why.NO_JIO -> {
             val old = ui.oldPoint.ifEmpty { "your old one" }
             "By hand: open the access points of Jio, select $old and delete Quiet."
         }
@@ -447,7 +447,7 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     Actions {
         if (ui.canPress) MainButton("Try again", "try_again", onClick = actions::tryAgain)
         else MainButton("Allow it", "set_up", onClick = actions::setUp)
-        if (atPoint) LinkButton("Open access points", "open_points", actions::openAccessPoints)
+        if (atPoint && ui.trouble?.why != Why.NO_JIO) LinkButton("Open access points", "open_points", actions::openAccessPoints)
         else LinkButton("Open SIM page", "open_sims", actions::openSimPage)
         if (ui.canPress && !ui.trouble?.page.isNullOrEmpty()) {
             LinkButton("Copy details", "copy_details", actions::copyDetails)

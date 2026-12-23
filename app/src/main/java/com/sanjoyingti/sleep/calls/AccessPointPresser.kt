@@ -61,11 +61,12 @@ class AccessPointPresser(
     private var savedAt = LONG_AGO
     private val isSaved: Boolean get() = savedAt != LONG_AGO
 
-    /** The entry that was selected when the list was seen for the first time. */
+    /** The entry that was selected when the list of the right SIM was seen for the first time, or null until then. */
     private var selected: String? = null
 
-    private val listSearch = Search()
-    private val formSearch = Search()
+    private val listSearch = Search(times = 1)
+    private val listSearchAfterSaving = Search(times = 1)
+    private val formSearch = Search(times = 2)
 
     /** Since when the list has been there without any sign of the right SIM. */
     private var strangeSince: Long? = null
@@ -85,7 +86,10 @@ class AccessPointPresser(
         onForm(page, point) ?: onList(page) { entries ->
             val ours = entries.firstOrNull { it.name == point.name }
             when {
-                ours == null && isSaved -> if (now - savedAt > SHOWS_UP_WITHIN) Next.Stop(Why.STUCK, "save") else Next.Wait
+                ours == null && isSaved -> when {
+                    now - savedAt < SHOWS_UP_WITHIN -> Next.Wait
+                    else -> listSearchAfterSaving.goOn(page) ?: Next.Stop(Why.STUCK, "save")
+                }
                 ours == null -> listSearch.goOn(page)
                     ?: page.add?.let { press("add", it) { phone.touching(selected.orEmpty()) } }
                     ?: Next.Wait
@@ -179,7 +183,7 @@ class AccessPointPresser(
         if (page.question != null) return back("a question")
         if (page.isForm) {
             val name = page.value(NAME)
-            if (name == null) return page.above?.let { scroll(page, it, down = false) } ?: Next.Wait
+            if (name == null) return page.above?.let { formSearch.scroll(page, it, down = false) } ?: Next.Wait
             if (name != point.name) return back("the form of another entry")
             if (now - removedAt < SETTLES_WITHIN) return Next.Wait
             if (timesRemoved < 2) {
@@ -207,13 +211,16 @@ class AccessPointPresser(
 
         page.tab(slot, labels)?.let { tab -> if (!tab.selected) return press("tab", tab) }
 
-        val others = entries.filter { it.name != AccessPoint.QUIET.name }
-        if (others.isNotEmpty() && others.none { it.mentions("jio") }) {
-            val since = strangeSince ?: now.also { strangeSince = it }
-            return if (now - since > SHOWS_UP_WITHIN) Next.Stop(Why.OTHER_SIM, "") else Next.Wait
+        if (selected == null) {
+            val others = entries.filter { it.name != AccessPoint.QUIET.name }
+            if (others.isNotEmpty() && others.none { it.mentions("jio") }) {
+                val since = strangeSince ?: now.also { strangeSince = it }
+                if (now - since > SHOWS_UP_WITHIN) return Next.Stop(Why.OTHER_SIM, "")
+                // It may have been left further down.
+                return page.above?.let { listSearch.scroll(page, it, down = false) } ?: Next.Wait
+            }
+            selected = entries.firstOrNull { it.isOn }?.name.orEmpty()
         }
-        strangeSince = null
-        if (selected == null) selected = entries.firstOrNull { it.isOn }?.name.orEmpty()
         return then(entries)
     }
 
@@ -228,9 +235,6 @@ class AccessPointPresser(
         timesRemoved++
     }
 
-    private fun scroll(page: AccessPointPage, list: Piece, down: Boolean) =
-        Next.Act("scroll ${if (down) "down" else "up"} from ${page.position}") { list.hands.scroll(down) }
-
     /** @param first what to note down right before the press. */
     private fun press(name: String, piece: Piece, first: () -> Unit = {}) = Next.Act(name) { asFinger ->
         first()
@@ -241,22 +245,49 @@ class AccessPointPresser(
         }
     }
 
-    /** Goes through a list or form that is longer than the screen: down to its end, and once more from the top. */
-    private inner class Search {
+    /**
+     * Goes through a list or form that is longer than the screen, down to its end.
+     *
+     * @param times how often to go through it. From the second time on it starts from the top.
+     */
+    private inner class Search(private val times: Int) {
         private var goingUp = false
         private var timesThrough = 0
+        private var isOver = false
+
+        /** Where the page stood before the last scroll, and when that was. */
+        private var before: Int? = null
+        private var scrolledAt = LONG_AGO
 
         /** Null when everything was seen. */
         fun goOn(page: AccessPointPage): Next? {
-            if (goingUp) {
-                page.above?.let { return scroll(page, it, down = false) }
-                goingUp = false
+            if (isOver) return null
+            if (page.position == before) {
+                if (now - scrolledAt < SCROLLS_WITHIN) return Next.Wait
+                // Some lists offer to scroll and then do not move. So this is their end.
+                return turn(page)
             }
-            page.below?.let { return scroll(page, it, down = true) }
-            if (page.above == null || ++timesThrough > 1) return null
-            goingUp = true
-            return Next.Wait
+            val list = if (goingUp) page.above else page.below
+            return if (list != null) scroll(page, list, down = !goingUp) else turn(page)
         }
+
+        private fun turn(page: AccessPointPage): Next? {
+            before = null
+            if (goingUp) {
+                goingUp = false
+                return Next.Wait
+            }
+            isOver = page.above == null || ++timesThrough >= times
+            goingUp = !isOver
+            return Next.Wait.takeUnless { isOver }
+        }
+
+        fun scroll(page: AccessPointPage, list: Piece, down: Boolean) =
+            Next.Act("scroll ${if (down) "down" else "up"} from ${page.position}") {
+                before = page.position
+                scrolledAt = now
+                list.hands.scroll(down)
+            }
     }
 
     private fun back(from: String) = Next.Act("back from $from") { phone.goBack() }
@@ -312,6 +343,7 @@ class AccessPointPresser(
         const val REACTS_WITHIN = 4_000L
         const val MOST_TRIES = 4
 
+        const val SCROLLS_WITHIN = 3_000L
         const val SETTLES_WITHIN = 2_500L
         const val SHOWS_UP_WITHIN = 8_000L
 
