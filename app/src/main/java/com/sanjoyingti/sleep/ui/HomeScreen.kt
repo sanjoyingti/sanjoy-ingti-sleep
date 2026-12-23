@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -416,7 +417,8 @@ private fun Way(title: String, text: String?, chosen: Boolean, tag: String, onCh
             selected = chosen,
             onClick = null,
             colors = RadioButtonDefaults.colors(selectedColor = palette.accent, unselectedColor = palette.quiet),
-            modifier = Modifier.padding(top = 1.dp),
+            // Its middle is to be where that of the title is.
+            modifier = Modifier.offset(y = (-2).dp),
         )
         Column(Modifier.padding(start = 12.dp)) {
             Text(title, style = Type.strong, color = palette.text)

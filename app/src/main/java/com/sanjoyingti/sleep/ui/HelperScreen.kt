@@ -26,6 +26,8 @@ data class HelperUi(
     val hasUsbDebugging: Boolean,
     /** The user has said no when Shizuku asked. */
     val isRefused: Boolean,
+    /** The user has been to Shizuku and is back, but the app does not see it running. */
+    val cameBackWithout: Boolean = false,
 )
 
 interface HelperActions {
@@ -86,7 +88,9 @@ fun HelperScreen(ui: HelperUi, actions: HelperActions, onBack: () -> Unit) {
                 StepRow(index + 1, task.title, detail = null, done = task.done)
                 if (index == current) {
                     Column(Modifier.padding(start = 42.dp)) {
-                        task.texts.forEachIndexed { line, text -> Quiet(text, Modifier.padding(top = if (line == 0) 4.dp else 10.dp)) }
+                        task.texts.forEachIndexed { line, text ->
+                            Quiet(text, Modifier.padding(top = if (line == 0) 4.dp else 10.dp))
+                        }
                         Actions(task.buttons)
                     }
                 }
@@ -99,6 +103,9 @@ fun HelperScreen(ui: HelperUi, actions: HelperActions, onBack: () -> Unit) {
         }
     }
 }
+
+/** On Android 17 Shizuku only tells apps that come to the front after it has started. */
+private const val ONCE_MORE = "Does Shizuku say that it is running? Then open it once more and come back here."
 
 private val HelperUi.runs: Boolean get() = state == HelperState.NOT_ALLOWED || state == HelperState.READY
 
@@ -143,11 +150,12 @@ private fun setUp(ui: HelperUi, actions: HelperActions) = listOf(
     Task(
         "Connect Shizuku",
         done = ui.runs,
-        texts = listOf(
+        texts = listOfNotNull(
             "In Shizuku, tap Pairing and allow its notifications.",
             "In the developer options, open Wireless debugging, switch it on and tap Pair device with pairing code.",
             "Pull down the notifications and type that code into the one from Shizuku.",
             "Go back to Shizuku and tap Start.",
+            ONCE_MORE.takeIf { ui.cameBackWithout },
         ),
     ) {
         MainButton("Open Shizuku", "open_helper", onClick = actions::openHelper)
@@ -159,9 +167,10 @@ private fun startAgain(ui: HelperUi, actions: HelperActions) = listOf(
     Task(
         "Start Shizuku",
         done = ui.runs,
-        texts = listOf(
+        texts = listOfNotNull(
             "In the developer options, switch on Wireless debugging.",
             "Then open Shizuku and tap Start. If that doesn't work, tap Pairing first, like the first time.",
+            ONCE_MORE.takeIf { ui.cameBackWithout },
         ),
     ) {
         MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions)

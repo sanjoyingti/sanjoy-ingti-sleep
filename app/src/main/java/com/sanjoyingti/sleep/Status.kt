@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.sanjoyingti.sleep.apps.CutoffService
+import com.sanjoyingti.sleep.calls.Cutter
 import com.sanjoyingti.sleep.calls.Plan
 import com.sanjoyingti.sleep.calls.Sims
 
@@ -45,19 +46,23 @@ object Status {
         if (CutoffService.isUp.value) post(context, APPS_ID, appsNotification(context))
     }
 
-    /** Shows, updates or removes the reminder about phone calls. */
+    /** Shows, updates or removes the reminder about phone calls. One at a time, so the last one is up to date. */
+    @Synchronized
     fun refreshCalls(context: Context) {
         val state = context.store.now
+        val isCutting = context.cutter.status.value is Cutter.Status.Working
         val notification = when {
-            state.wantsCallsCut ->
-                if (context.cutter.isCut(state)) {
+            state.wantsCallsCut -> when {
+                context.cutter.isCut(state) ->
                     base(context, "Calls to Jio are cut", "You can't make calls with Jio until you let them in again.")
                         .addAction(Notification.Action.Builder(null, "Let calls in", callsBack(context)).build())
-                } else {
-                    base(context, "Stop phone calls is on", "Open the app to finish.")
-                }
+                isCutting -> base(context, "Cutting calls to Jio", "This can take a minute.")
+                else -> base(context, "Stop phone calls is on", "Open the app to finish.")
+            }
 
-            state.hasCut -> base(context, "Calls to Jio can't come in yet", "Open the app to finish.")
+            state.hasCut ->
+                if (isCutting) base(context, "Letting calls to Jio in again", "This can take a minute.")
+                else base(context, "Calls to Jio can't come in yet", "Open the app to finish.")
 
             state.wantsSimsOff || state.wantsJioOff -> {
                 // Null means the app may not look, so nothing is claimed then.

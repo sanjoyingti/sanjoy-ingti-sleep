@@ -9,6 +9,7 @@ import com.sanjoyingti.sleep.QuietPoint
 import com.sanjoyingti.sleep.State
 import com.sanjoyingti.sleep.Unbound
 import com.sanjoyingti.sleep.store
+import com.sanjoyingti.sleep.Status as Reminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -40,6 +42,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     val status: StateFlow<Status> = _status
 
     /** What the user wanted when the app got stuck. It does not try the same again by itself. */
+    @Volatile
     private var gaveUpOn: Pair<Boolean, Boolean>? = null
     private val tries = MutableStateFlow(0)
 
@@ -50,12 +53,18 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
 
     init {
         scope.launch {
+            var wasCut = isCutNow()
             // What changes while it is at work is looked at afterwards, all at once.
             combine(context.store.state, helper.state, line.open, tries) { _, _, _, _ -> }.conflate().collect {
                 noticeReset()
                 if (helper.state.value == HelperState.READY) {
                     context.store.update { copy(hadHelper = true) }
                     if (isDue(context.store.now)) work()
+                }
+                // The phone may also bring its connection for calls back by itself.
+                if (isCutNow() != wasCut) {
+                    wasCut = !wasCut
+                    Reminders.refreshCalls(context)
                 }
             }
         }
@@ -65,7 +74,10 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     private fun noticeReset() {
         val state = context.store.now
         if (state.closed?.isComplete != true || state.wantsCallsCut) return
-        if (sims.jio()?.let { line.isOpen(it.subscriptionId) } == true) context.store.update { copy(closed = null) }
+        if (sims.jio()?.let { line.isOpen(it.subscriptionId) } == true) {
+            context.store.update { copy(closed = null) }
+            Reminders.refreshCalls(context)
+        }
     }
 
     /** What the app has changed on the phone does what it should, as far as the app can tell. */
@@ -75,6 +87,8 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         // The connection is there again: someone has reset the access points, or the phone got an update.
         else -> sims.jio()?.let { line.isOpen(it.subscriptionId) } != true
     }
+
+    private fun isCutNow(): Boolean = context.store.now.let { it.wantsCallsCut && isCut(it) }
 
     fun isNeeded(state: State): Boolean = if (state.wantsCallsCut) !isCut(state) else state.hasCut
 
@@ -86,14 +100,16 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
 
     fun tryAgain() {
         gaveUpOn = null
-        _status.value = Status.Idle
-        tries.value++
+        // When it is at work, it looks right after that at what is wanted by then.
+        _status.update { if (it is Status.Stuck) Status.Idle else it }
+        tries.update { it + 1 }
     }
 
     private suspend fun work() {
         val wanted = wish(context.store.now)
         _isSlow.value = false
         _status.value = Status.Working(wanted.first)
+        Reminders.refreshCalls(context)
         val trouble = try {
             bringTo(wanted)
         } catch (refused: Refused) {
@@ -107,8 +123,9 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         val isOver = trouble == null || wish(context.store.now) != wanted || helper.state.value != HelperState.READY
         gaveUpOn = if (isOver) null else wanted
         _status.value = if (isOver) Status.Idle else Status.Stuck(trouble!!)
+        Reminders.refreshCalls(context)
         // It may have to go on with what the user wants by now.
-        tries.value++
+        tries.update { it + 1 }
     }
 
     private suspend fun bringTo(wanted: Pair<Boolean, Boolean>): Trouble? {

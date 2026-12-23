@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     private var canPress by mutableStateOf(false)
     private var hasShortcut by mutableStateOf(false)
     private var beenToAccessibility by mutableStateOf(false)
+    private var beenToHelper by mutableStateOf(false)
     private var hasSecondProfile by mutableStateOf(false)
     private var hasDeveloperOptions by mutableStateOf(false)
     private var hasUsbDebugging by mutableStateOf(false)
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
                 ?.let { mode -> Goal(mode, it.getBoolean("afterSetupKeepsInternet")) }
             startsBusy = it.getBoolean("startsBusy")
             beenToAccessibility = it.getBoolean("beenToAccessibility")
+            beenToHelper = it.getBoolean("beenToHelper")
             // What the app was once opened for has been done long ago.
             intent = Intent(this, MainActivity::class.java)
         }
@@ -210,6 +212,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         outState.putBoolean("afterSetupKeepsInternet", afterSetup?.keepsInternet == true)
         outState.putBoolean("startsBusy", startsBusy)
         outState.putBoolean("beenToAccessibility", beenToAccessibility)
+        outState.putBoolean("beenToHelper", beenToHelper)
     }
 
     override fun onStart() {
@@ -344,6 +347,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
                             hasDeveloperOptions = hasDeveloperOptions,
                             hasUsbDebugging = hasUsbDebugging,
                             isRefused = cutter.helper.isRefused,
+                            cameBackWithout = beenToHelper,
                         ),
                         this@MainActivity,
                         ::leaveSetup,
@@ -598,6 +602,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     private fun leaveSetup() {
         afterSetup = null
         beenToAccessibility = false
+        beenToHelper = false
         screen = Screen.HOME
     }
 
@@ -641,6 +646,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     }
 
     override fun openHelper() {
+        beenToHelper = true
         packageManager.getLaunchIntentForPackage(Helper.PACKAGE)?.let(::open)
     }
 
