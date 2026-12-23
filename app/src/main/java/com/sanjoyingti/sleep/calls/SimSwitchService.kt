@@ -125,7 +125,11 @@ class SimSwitchService : AccessibilityService() {
     private fun AccessibilityNodeInfo.isOn(): Boolean = isChecked
 
     private fun touch(place: Rect): Boolean {
-        val finger = Path().apply { moveTo(place.exactCenterX(), place.exactCenterY()) }
+        val finger = Path().apply {
+            moveTo(place.exactCenterX(), place.exactCenterY())
+            // Android 17 takes a path without a line for an empty one and refuses it.
+            lineTo(place.exactCenterX(), place.exactCenterY())
+        }
         val tap = GestureDescription.StrokeDescription(finger, 0, ViewConfiguration.getTapTimeout().toLong())
         return dispatchGesture(GestureDescription.Builder().addStroke(tap).build(), null, null)
     }

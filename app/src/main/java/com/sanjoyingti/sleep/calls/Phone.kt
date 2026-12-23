@@ -37,6 +37,9 @@ enum class Why {
 
     /** The phone did not accept the access point. */
     REFUSED,
+
+    /** The app itself broke. */
+    MISTAKE,
 }
 
 /**

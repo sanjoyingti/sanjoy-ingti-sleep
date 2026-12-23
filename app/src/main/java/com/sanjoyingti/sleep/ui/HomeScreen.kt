@@ -497,6 +497,7 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
         Why.OTHER_SIM -> "The app did not find Jio's access points on the phone's page."
         Why.STUCK -> "The app got stuck on the phone's page for access points."
         Why.REFUSED -> "The phone did not accept the access point. It says: $at"
+        Why.MISTAKE -> "Something in the app itself went wrong."
     }
 }
 

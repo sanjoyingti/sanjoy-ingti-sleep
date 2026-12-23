@@ -566,6 +566,7 @@ def choose():
 
 @section("After a restart of the phone")
 def restart():
+    fresh_log()
     adb("reboot")
     time.sleep(10)
     adb("wait-for-device", timeout=400)
@@ -742,6 +743,13 @@ def page_log():
     return adb("logcat", "-d", "-s", "SimPage:*")
 
 
+def fresh_log():
+    """Starts a new log. The old one is kept, to look for crashes in the end."""
+    with open(f"{OUT}/logcat.txt", "a") as f:
+        f.write(adb("logcat", "-b", "crash,main,system", "-d", timeout=120) + "\n")
+    adb("logcat", "-c")
+
+
 def says_so_on_top():
     """Whether the app's own line is on the screen, above whatever else is."""
     return "ty=ACCESSIBILITY_OVERLAY" in sh("dumpsys window windows")
@@ -754,7 +762,7 @@ def screen_is_on():
 @section("Switched off, on Samsung's SIM page")
 def samsung_page():
     check("the copy of Samsung's SIM page installs", "Success" in install(make_samsung_pages()))
-    adb("logcat", "-c")
+    fresh_log()
     open_app()
     to_top()
     tap("switch_calls")
@@ -837,7 +845,7 @@ def at_work_until_done(name, seconds=120):
 
 def not_reachable(look):
     sh(f"settings put global points_look {look}")
-    adb("logcat", "-c")
+    fresh_log()
     open_app()
     to_top()
     tap("mode_not_reachable")
@@ -866,7 +874,7 @@ def not_reachable(look):
     check("the app tells about it", wait_for(text="A call to Jio still came in at"), screen_text())
     shot(f"33_{look}_call_came_in")
 
-    adb("logcat", "-c")
+    fresh_log()
     sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {MAIN}")
     check("from the reminder, everything is put back", at_work_until_done(f"34_{look}_back"), pressed())
     check("every press was needed and right", pressed() == WAY_BACK, pressed())
@@ -885,7 +893,7 @@ def points_16():
 
     # A phone that does not accept such an access point.
     sh("settings put global points_refuse 1")
-    adb("logcat", "-c")
+    fresh_log()
     open_app()
     to_top()
     tap("switch_calls")
@@ -923,19 +931,23 @@ def rows(uri, columns, where=""):
 def the_trick():
     """The heart of "Not reachable", with Android's real access points and connections and without this app."""
     make_samsung_pages()
-    columns = ["_id", "name", "apn", "type", "mmsc", "numeric", "mcc", "mnc", "protocol", "roaming_protocol", "carrier_id"]
-    sub = sims()[0][0]
-    prefer = f"/preferapn/subId/{sub}"
-    old = (rows(prefer, columns) or rows(f"/subId/{sub}", columns, "type LIKE '%default%'") or
-           rows("/current", columns, "type LIKE '%default%'"))
-    print("  selected:", old, flush=True)
-    old = old[0]
-    everything = lambda: rows("", columns, f"numeric='{old['numeric']}'")
-    print("  all:", *everything(), sep="\n    ")
+    columns = ["_id", "name", "apn", "type", "mmsc", "numeric", "mcc", "mnc", "protocol", "roaming_protocol"]
+    prefer = f"/preferapn/subId/{sims()[0][0]}"
+    first = rows(prefer, columns) or rows("/current", columns)
+    print("  the virtual phone's own:", *first, flush=True)
+    numbers = {c: first[0][c] for c in ("numeric", "mcc", "mnc")}
+    everything = lambda: rows("", columns, f"numeric='{numbers['numeric']}'")
 
-    sh("rm -f /data/local/tmp/calls.txt; touch /data/local/tmp/calls.txt; chmod 666 /data/local/tmp/calls.txt")
-    subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} app_process / CallsNetwork 600' "
-                      "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def add(name, apn, kind, **more):
+        values = {"name": name, "apn": apn, "type": kind, "protocol": "IPV4V6", "roaming_protocol": "IPV4V6", **numbers, **more}
+        said = sh("content insert --uri content://telephony/carriers " + " ".join(f"--bind {k}:s:{v}" for k, v in values.items()))
+        found = [row for row in everything() if row["name"] == name]
+        print(f"  added {name}: {said or 'ok'} {found}", flush=True)
+        return found[0]["_id"] if found else None
+
+    def select(number):
+        said = sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{number}")
+        print(f"  selected {number}: {said or 'ok'} {[row['name'] for row in rows(prefer, columns)]}", flush=True)
 
     def told():
         return sh("cat /data/local/tmp/calls.txt")
@@ -950,50 +962,55 @@ def the_trick():
                 now.pop(what)
         return now.get("internet"), now.get("calls")
 
-    def anew():
+    def anew(what):
+        """The SIM connects anew. Here by flight mode, because the virtual SIM does not really go off."""
         sh("cmd connectivity airplane-mode enable")
         pause(6)
         sh("cmd connectivity airplane-mode disable")
-        wait_until(lambda: connections()[0], 40)
-        pause(12)
-        print("  now:", connections(), flush=True)
+        wait_until(lambda: connections()[0], 60)
+        pause(15)
+        print(f"  {what}: internet and calls are on", connections(), flush=True)
+        return connections()
 
+    # The virtual phone's own access point is for everything. A Jio SIM has one for internet and one for calls.
+    jio = add("Jio 4G", "jionet", "default,supl,ia")
+    calls = add("Jio calls", "ims", "ims")
+    select(jio)
+    for row in first:
+        sh(f"content delete --uri content://telephony/carriers/{row['_id']}")
+    print("  all:", *everything(), sep="\n    ", flush=True)
+
+    sh("rm -f /data/local/tmp/calls.txt; touch /data/local/tmp/calls.txt; chmod 666 /data/local/tmp/calls.txt")
+    subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} app_process / CallsNetwork 900' "
+                      "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pause(5)
+    before = anew("the way it is with Jio")
+    check("before: calls have a connection of their own", before[0] and before[1] and before[0] != before[1], (before, told()[-600:]))
+
+    quiet = add("Quiet", "jionet", "default,supl,ims", mmsc="http://quiet")
+    check("the new access point stands next to the old one",
+          quiet and {jio, calls, quiet} == {row["_id"] for row in everything()}, everything())
+    select(quiet)
     pause(12)
-    print("  with the phone's own access point:", connections(), told().splitlines()[-6:], flush=True)
-    before = connections()
-    check("before: calls do not use the internet connection", before[0] and before[0] != before[1], before)
+    print("  selected, but not connected anew: internet and calls are on", connections(), flush=True)
+    now = anew("connected anew")
+    check("connected anew, calls are bound to the internet connection", now[0] and now[0] == now[1], (now, told()[-600:]))
 
-    def add(extra=""):
-        sh("content insert --uri content://telephony/carriers --bind name:s:Quiet --bind type:s:default,supl,ims "
-           + " ".join(f"--bind {c}:s:{old[c]}" for c in ("apn", "numeric", "mcc", "mnc", "protocol", "roaming_protocol")
-                      if old.get(c) not in (None, "", "NULL")) + extra)
-
-    add(" --bind mmsc:s:http://quiet")
-    ours = [row for row in everything() if row["name"] == "Quiet"]
-    check("the new access point stands next to the old one", len(ours) == 1 and old in everything(), everything())
-    sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{ours[0]['_id']}")
-    pause(8)
-    print("  selected, not connected anew:", connections(), rows(prefer, columns), flush=True)
-    anew()
-    now = connections()
-    check("connected anew, calls are bound to the internet connection", now[0] and now[0] == now[1], now)
-
-    sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{old['_id']}")
-    sh(f"content delete --uri content://telephony/carriers/{ours[0]['_id']}")
-    anew()
-    now = connections()
-    check("put back, they are not any more", now[0] and now[0] != now[1], now)
-    check("the list is as it was", old in everything() and not [r for r in everything() if r["name"] == "Quiet"], everything())
+    select(jio)
+    used = [anew(f"put back, but Quiet is still on the list, try {i}") for i in (1, 2, 3)]
+    print("  so a leftover would", "get in the way" if any(i == c for i, c in used) else "not get in the way here", flush=True)
+    sh(f"content delete --uri content://telephony/carriers/{quiet}")
+    now = anew("deleted")
+    check("deleted, calls have a connection of their own again", now[0] and now[1] and now[0] != now[1], (now, told()[-600:]))
+    check("the list is as it was", {jio, calls} == {row["_id"] for row in everything()}, everything())
 
     # Why the extra detail is needed.
-    count = len(everything())
-    add()
-    print("  without the extra detail:", *everything(), sep="\n    ")
-    check("without the MMSC it would swallow the old one", len(everything()) == count and old not in everything(), everything())
-    sh("content delete --uri content://telephony/carriers/restore")
-    sh("pkill -f CallsNetwork")
+    add("Quiet", "jionet", "default,supl,ims")
+    check("without the MMSC it would swallow the old one",
+          "Jio 4G" not in [row["name"] for row in everything()] and len(everything()) == 2, everything())
     with open(f"{OUT}/radio.txt", "w") as f:
         f.write(adb("logcat", "-b", "radio", "-d", timeout=120))
+    sh("pkill -f CallsNetwork; content delete --uri content://telephony/carriers/restore")
 
 
 @section("Coming from version 1.0 with a divert")
@@ -1086,9 +1103,9 @@ def pictures():
 
 @section("No crashes")
 def crashes():
-    log = adb("logcat", "-b", "crash,main,system", "-d", timeout=120)
-    with open(f"{OUT}/logcat.txt", "w") as f:
-        f.write(log)
+    fresh_log()
+    with open(f"{OUT}/logcat.txt") as f:
+        log = f.read()
     crashed = [l for l in log.splitlines() if "FATAL EXCEPTION" in l]
     ours = re.findall(rf"FATAL EXCEPTION.*\n.*Process: {re.escape(PKG)}.*\n.*", log)
     check("the app never crashed", not ours, ours[:3])

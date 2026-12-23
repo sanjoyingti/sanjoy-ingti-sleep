@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.sanjoyingti.sleep.QuietPoint
 import com.sanjoyingti.sleep.store
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +58,14 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         job?.cancel()
         _status.value = Status.Working(null)
         job = scope.launch {
-            val trouble = work()
+            val trouble = try {
+                work()
+            } catch (stopped: CancellationException) {
+                throw stopped
+            } catch (mistake: Exception) {
+                // The user would rather know than have the app close in the middle of it.
+                Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
+            }
             if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
             _status.value = trouble?.let(Status::Stuck) ?: Status.Idle
         }
