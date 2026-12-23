@@ -1092,7 +1092,7 @@ def permission():
     sh("settings put global sim_page_stubborn 1")
     open_app()
     switch_calls()
-    check("the app gets stuck", until_back(100) and wait_for("try_again"), screen_text())
+    check("the app gets stuck", until_back(100) and reach("try_again"), screen_text())
     check("it says why", wait_for(text="the Jio SIM did not change in time"), screen_text())
     check("payments work even then", payments_work())
     sh("settings delete global sim_page_stubborn")
