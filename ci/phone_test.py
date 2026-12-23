@@ -130,6 +130,22 @@ def tap(tag=None, text=None, timeout=20, scroll=True):
     return n
 
 
+def reach(tag=None, text=None, timeout=30):
+    """Looks for something on the whole page, from the top down, until it is there."""
+    end = time.time() + timeout * SLOW
+    while True:
+        to_top()
+        for _ in range(4):
+            n = find(tag, text)
+            if n:
+                return n
+            w, h = screen()
+            sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.40)} 250")
+            pause(0.8)
+        if time.time() > end:
+            return None
+
+
 def screen():
     numbers = re.findall(r"(\d+)x(\d+)", sh("wm size"))
     return tuple(map(int, numbers[-1]))
@@ -1105,6 +1121,331 @@ def permission():
     tap("mode_busy")
 
 
+# --- cutting only the calls, with the help of Shizuku ------------------------------------------
+
+SHIZUKU = "moe.shizuku.privileged.api"
+POINTS = "content://telephony/carriers"
+
+
+def start_shizuku():
+    """What Shizuku does when Start is tapped in it, with the rights of Android's debugging and no more."""
+    home = os.path.dirname(sh(f"pm path {SHIZUKU}").splitlines()[0].replace("package:", ""))
+    said = sh(f"su 2000 runcon u:r:shell:s0 {home}/lib/x86_64/libshizuku.so")
+    pause(4)
+    print("  ", said.splitlines()[-1:], sh("ps -AZ | grep shizuku_server"), flush=True)
+    return "exit with 0" in said
+
+
+def stop_shizuku():
+    sh("pkill shizuku_server")
+    pause(2)
+
+
+def points():
+    """The access points of the SIM: name, access point, what for, kinds of network."""
+    said = sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{sims()[0][0]} "
+              "--projection name:apn:type:network_type_bitmask:edited")
+    return re.findall(r"name=(.*?), apn=(.*?), type=(.*?), network_type_bitmask=(\d+), edited=(\d+)", said)
+
+
+JIO_POINTS = [("Jio 4G", "jionet", "default,supl", "0", "0"), ("JIO IMS", "ims", "ims", "0", "0")]
+
+
+def reset_points():
+    """What Reset to default does on the phone's page for access points."""
+    sh(f"content delete --uri {POINTS}/restore/subId/{sims()[0][0]}")
+
+
+def with_jio_points():
+    """Access points like those of a Jio SIM: one for internet, and one that is only for calls."""
+    reset_points()
+    pause(3)
+    old = re.findall(r"_id=(\d+)", sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{sims()[0][0]} --projection _id"))
+    for name, apn, kind, _, _ in JIO_POINTS:
+        sh(f"content insert --uri {POINTS} --bind name:s:'{name}' --bind apn:s:{apn} --bind type:s:{kind} "
+           "--bind numeric:s:310260 --bind mcc:s:310 --bind mnc:s:260 --bind protocol:s:IPV4V6 "
+           "--bind roaming_protocol:s:IPV4V6 --bind carrier_enabled:i:1 --bind edited:i:0")
+    for row in old:
+        sh(f"content delete --uri {POINTS}/{row}")
+    pause(6)
+    return points() == JIO_POINTS
+
+
+def ask_for_calls():
+    """Has the phone want its connection for calls. The virtual phone manages one connection at a time, so
+    mobile internet is off for that and Wi-Fi gives internet."""
+    sh("svc wifi enable; svc data disable; pkill -f CallsNetwork")
+    pause(6)
+    subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} exec app_process / CallsNetwork 3000' "
+                      "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return wait_until(calls_can_come, 40)
+
+
+def calls_can_come():
+    """Whether the phone has its connection for calls."""
+    said = [l for l in sh("cat /data/local/tmp/calls.txt").splitlines() if l.startswith("calls ")]
+    return bool(said) and " on " in said[-1]
+
+
+def is_cut(seconds=60):
+    return reach(text="The calls to Jio are cut", timeout=seconds)
+
+
+def mobile_internet():
+    """Android's number for the mobile internet connection. It is another one after each new connection."""
+    found = [l for l in sh("dumpsys connectivity").splitlines() if "NetworkAgentInfo{" in l and "INTERNET" in l and "MOBILE" in l]
+    return re.findall(r"network\{(\d+)\}", " ".join(found))
+
+
+@section("Setting up Shizuku")
+def helper():
+    adb("uninstall", SHIZUKU)
+    sh("settings delete global development_settings_enabled")
+    check("Jio's access points are there", with_jio() and with_jio_points(), points())
+    fresh_log()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    n = wait_for("way_sim")
+    check("at first the SIM goes off, as before", n and n.get("checked") == "true", n)
+    tap("way_calls")
+    check("it says what does not work meanwhile", wait_for(text="maybe not even emergency calls"), screen_text())
+    to_top()
+    shot("50_way")
+    tap("switch_calls")
+    check("the page about Shizuku opens", wait_for("get_helper"), screen_text())
+    shot("51_get")
+    tap("get_helper")
+    pause(4)
+    seen = sh("dumpsys activity activities | grep -m3 'dat=https'")
+    check("the download starts from Shizuku's own page", "github.com" in seen, seen)
+    sh("am force-stop com.android.chrome")
+
+    check("Shizuku installs", "Success" in install(os.environ.get("SHIZUKU_APK", "shizuku.apk")))
+    open_app()
+    check("the app notices, and goes on to developer options", wait_for("open_about"), screen_text())
+    shot("52_developer")
+    tap("open_about")
+    pause(2)
+    check("the phone's page about itself opens", in_front("com.android.settings"))
+    shot("52_about")
+    sh("settings put global development_settings_enabled 1")
+    open_app()
+    check("then to connecting Shizuku, because USB debugging is on already", wait_for("open_helper"), screen_text())
+    shot("53_connect")
+    tap("open_helper")
+    pause(3)
+    check("Shizuku opens", in_front(SHIZUKU))
+    shot("54_shizuku")
+    check("Shizuku starts", start_shizuku())
+    open_app()
+    check("then to being allowed", wait_for("ask_helper"), screen_text())
+    shot("55_allow")
+    tap("ask_helper")
+    check("Shizuku asks", wait_for(text="(?i)allow all the time"), screen_text())
+    shot("56_shizuku_asks")
+    tap(text="(?i)allow all the time", scroll=False)
+    check("before anything is cut, the app says what else stops", wait_for(text="Emergency calls like 112 may fail too"), screen_text())
+    shot("57_before")
+    check("nothing is changed yet", points() == JIO_POINTS, points())
+    tap(text="^Not now$", scroll=False)
+    check("not now means not now", not is_on("switch_calls") and points() == JIO_POINTS, points())
+
+
+@section("Not reachable, with Jio's internet on")
+def keep_internet():
+    if not sh(f"pm path {SHIZUKU}"):
+        install(os.environ.get("SHIZUKU_APK", "shizuku.apk"))
+    with_jio()
+    check("Jio's access points are there", with_jio_points(), points())
+    sh(f"pm grant {PKG} {'moe.shizuku.manager.permission.API_V23'}")
+    if not sh("pidof shizuku_server"):
+        start_shizuku()
+    check("the phone has its connection for calls", ask_for_calls(), sh("cat /data/local/tmp/calls.txt"))
+    fresh_log()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    tap("way_calls")
+    to_top()
+    tap("switch_calls")
+    if wait_for("ask_helper", timeout=5):
+        tap("ask_helper")
+        tap(text="(?i)allow all the time", scroll=False)
+    check("it says what else stops", wait_for("explain_continue"), screen_text())
+    tap("explain_continue", scroll=False)
+    check("the calls to Jio are cut", is_cut(), screen_text())
+    check("the phone has lost its connection for calls", wait_until(lambda: not calls_can_come(), 5),
+          sh("cat /data/local/tmp/calls.txt"))
+    check("only the access point for calls was changed",
+          points()[0] == JIO_POINTS[0] and points()[1][:4] == ("JIO IMS", "ims.sleep-off", "ims", "8192"), points())
+    check("the SIM stays on", sim_is_on(), sims())
+    check("nothing had to be pressed, so payments work", payments_work() and pressed() == [], pressed())
+    check("a reminder says so", "Calls to Jio are cut" in reminders(), reminders())
+    to_top()
+    shot("60_cut")
+    check("it asks to be checked with a call", reach("cut_works"), screen_text())
+    tap("cut_works")
+    check("once checked, it does not ask again", wait_for("cut_works", gone=True))
+    to_top()
+    shot("61_checked")
+
+    let_calls_in()
+    check("the button on the reminder lets calls in again", wait_for(text="Everyone can reach you", timeout=60), screen_text())
+    check("the access points are exactly as before", points() == JIO_POINTS, points())
+    check("the phone has its connection for calls again", wait_until(calls_can_come, 30), sh("cat /data/local/tmp/calls.txt"))
+    check("the reminder is gone", "Jio" not in reminders(), reminders())
+
+    # Now with Jio's own internet.
+    sh("pkill -f CallsNetwork; svc wifi disable; svc data enable")
+    check("mobile internet is there", wait_until(mobile_internet, 40))
+    pause(5)
+    before = mobile_internet()
+    fresh_log()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("cut again without a question", is_cut(), screen_text())
+    pause(8)
+    check("the mobile internet went on without a break", mobile_internet() == before, (before, mobile_internet()))
+    check("and works", reaches(uid("com.android.chrome")))
+    to_top()
+    tap("switch_calls")
+    check("back again", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
+    check("still the same connection", mobile_internet() == before, (before, mobile_internet()))
+    sh("svc wifi enable")
+
+
+@section("Not reachable, with Shizuku gone")
+def helper_gone():
+    ask_for_calls()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("cut", is_cut(), screen_text())
+    stop_shizuku()
+    to_top()
+    tap("switch_calls")
+    check("without Shizuku it says that calls are not back", wait_for(text="Calls are not back yet"), screen_text())
+    check("and how to get them back by hand", reach(text="three dots at the top and then Reset to default"), screen_text())
+    shot("62_back_by_hand")
+    check("a reminder says so", "Calls to Jio can't come in yet" in reminders(), reminders())
+    tap("open_points")
+    pause(2)
+    check("the page for access points opens", in_front(SIM_PAGE))
+    reset_points()
+    check("the phone has its connection for calls again", wait_until(calls_can_come, 40))
+    open_app()
+    check("the app notices that by itself", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    check("the reminder is gone", wait_until(lambda: "Jio" not in reminders(), 10), reminders())
+
+    # Shizuku comes back while the app waits for it.
+    with_jio_points()
+    start_shizuku()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("cut once more", is_cut(), screen_text())
+    stop_shizuku()
+    to_top()
+    tap("switch_calls")
+    wait_for(text="Calls are not back yet")
+    tap("set_up_helper")
+    check("it only asks to start Shizuku again", wait_for(text="Start Shizuku again"), screen_text())
+    shot("63_start_again")
+    start_shizuku()
+    check("then the app goes on by itself", wait_for(text="Everyone can reach you", timeout=60), screen_text())
+    check("and the access points are as before", points() == JIO_POINTS, points())
+
+
+@section("Not reachable, through a restart of the phone")
+def cut_restart():
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("cut", is_cut(), screen_text())
+    restart_phone()
+    check("the calls stay cut", points()[1][1] == "ims.sleep-off", points())
+    check("a reminder says so without opening the app", wait_until(lambda: "Calls to Jio are cut" in reminders(), 60), reminders())
+    open_app()
+    check("the app knows", is_cut(), screen_text())
+    to_top()
+    tap("switch_calls")
+    check("Shizuku has to be started again", reach("set_up_helper"), screen_text())
+    start_shizuku()
+    open_app()
+    check("then calls come back by themselves", wait_for(text="Everyone can reach you", timeout=60), screen_text())
+    check("and the access points are as before", points() == JIO_POINTS, points())
+
+
+def restart_phone():
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device", timeout=400)
+    wait_until(lambda: sh("getprop sys.boot_completed") == "1", 400)
+    adb("root")
+    time.sleep(3)
+    adb("wait-for-device")
+    sh("wm dismiss-keyguard; input keyevent 82; logcat -G 16M")
+    pause(25)
+
+
+def service_for_calls():
+    return sh("cmd phone ims get-ims-service -s 0 -c")
+
+
+@section("The stronger way")
+def stronger():
+    before = service_for_calls()
+    fresh_log()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("cut in the gentle way", is_cut(), screen_text())
+    tap("cut_fails")  # It was checked before, and rings after all.
+    check("it offers the stronger way", reach("try_stronger"), screen_text())
+    shot("64_fails")
+    tap("copy_report")
+    pause(3)
+    tap("try_stronger")
+    check("and says first what that means", wait_for(text="Emergency calls won't work meanwhile"), screen_text())
+    shot("65_stronger")
+    tap("explain_continue", scroll=False)
+    check("the phone gives up its service for calls", wait_until(lambda: service_for_calls() == "none", 40), service_for_calls())
+    check("the access points are as before", wait_until(lambda: points() == JIO_POINTS, 40), points())
+    check("it asks to be checked again", reach("cut_works"), screen_text())
+    tap("cut_fails")
+    check("if that does not work either, it says so", reach(text="doesn't work on this phone"), screen_text())
+    shot("66_fails_too")
+    to_top()
+    tap("switch_calls")
+    check("the phone gets its service back", wait_until(lambda: service_for_calls() == before, 40), service_for_calls())
+    check("everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+
+    tap("switch_calls")
+    check("cut in the stronger way at once", wait_until(lambda: service_for_calls() == "none", 40), service_for_calls())
+    restart_phone()
+    check("after a restart the phone has its service again", service_for_calls() == before, service_for_calls())
+    check("a reminder says that calls come in again", wait_until(lambda: "The phone has restarted" in reminders(), 60), reminders())
+    open_app()
+    check("and the switch is off", not is_on("switch_calls"), screen_text())
+    start_shizuku()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("the next time the gentle way is used again", wait_until(lambda: points()[1][1] == "ims.sleep-off", 40), points())
+    to_top()
+    tap("switch_calls")
+    check("everything is as before", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
+    tap("way_sim")
+    tap("mode_busy")
+    sh("pkill -f CallsNetwork; svc data enable; svc wifi enable")
+    reset_points()
+    stop_shizuku()
+    adb("uninstall", SHIZUKU)
+    without_jio()
+
+
 @section("After an update, and without being the caller ID app")
 def update():
     adb("uninstall", PKG)
@@ -1239,6 +1580,9 @@ def pictures():
               "off_stuck off_busy_meanwhile back_working back_stuck back_waiting back_done sims_unknown "
               "jio_ready jio_working jio_done jio_others_ring jio_no_internet jio_only jio_stuck jio_cleaning "
               "jio_not_cleaned jio_back jio_back_cleaning "
+              "cut_ready cut_working cut_check cut_check_airtel cut_done cut_fails cut_fails_too cut_no_helper cut_stuck "
+              "cut_back cut_back_no_helper helper_get helper_old helper_developer helper_usb helper_connect helper_allow "
+              "helper_refused helper_again "
               "old_divert allow_phone allow allow_shortcut allow_back allow_restricted").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
@@ -1266,8 +1610,8 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission, shapes, takeover, old_divert,
-             update,
+             set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission,
+             helper, keep_internet, helper_gone, cut_restart, stronger, shapes, takeover, old_divert, update,
              pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:

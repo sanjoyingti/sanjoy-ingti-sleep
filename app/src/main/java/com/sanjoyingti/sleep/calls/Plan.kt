@@ -9,6 +9,14 @@ enum class Errand { RESTORE_ACCESS_POINT, SIMS_OFF, SIMS_ON }
 /** Works out what comes next from how things stand, so it can take over at any point, even after a restart. */
 object Plan {
 
+    /**
+     * The access point that version 1.2 made has to go by way of the phone's settings pages. When only calls
+     * are to be cut, [Cutter] sees to that and needs no pages.
+     */
+    fun hasPoint(state: State): Boolean = state.quietPoint != QuietPoint.GONE && !state.wantsCallsCut
+
+    private fun hasToReconnect(state: State): Boolean = state.reconnect && !state.wantsCallsCut
+
     private fun isJio(state: State, slot: Int): Boolean = state.lineNames[slot]?.let(Carriers::isJio) == true
 
     /** Which of these SIMs are to be off. */
@@ -21,7 +29,7 @@ object Plan {
     /** The SIMs the app switched off that are to be on now, in the order to switch them on. */
     fun wantedOn(state: State): List<Int> {
         // The access points of a SIM can only be opened while the SIM is on.
-        if (state.quietPoint != QuietPoint.GONE) return state.simsOff
+        if (hasPoint(state)) return state.simsOff
         val off = wantedOff(state, state.simsOff)
         return state.simsOff.filter { it !in off }
     }
@@ -66,11 +74,11 @@ object Plan {
      * @return null when the phone is as the user wants it.
      */
     fun next(state: State, simsOn: Set<Int>): Errand? {
-        val hasPoint = state.quietPoint != QuietPoint.GONE
+        val hasPoint = hasPoint(state)
         return when {
             hasPoint && state.simsOff.isEmpty() -> Errand.RESTORE_ACCESS_POINT
             // A SIM goes by its old access point again only after it has connected anew.
-            !hasPoint && (state.reconnect || wantedOff(state, simsOn).isNotEmpty()) -> Errand.SIMS_OFF
+            !hasPoint && (hasToReconnect(state) || wantedOff(state, simsOn).isNotEmpty()) -> Errand.SIMS_OFF
             makesRoom(state, simsOn) -> Errand.SIMS_OFF
             wantedOn(state).isNotEmpty() -> Errand.SIMS_ON
             else -> null
@@ -80,5 +88,5 @@ object Plan {
     /** Something the app has changed on the phone still has to be put right before calls come in again. */
     fun isComingBack(state: State): Boolean =
         !state.wantsSimsOff && !state.wantsJioOff &&
-            (state.quietPoint != QuietPoint.GONE || state.reconnect || state.simsOff.isNotEmpty())
+            (hasPoint(state) || hasToReconnect(state) || state.simsOff.isNotEmpty())
 }

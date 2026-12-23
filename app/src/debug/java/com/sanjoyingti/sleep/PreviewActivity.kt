@@ -4,12 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.sanjoyingti.sleep.calls.CutStep
+import com.sanjoyingti.sleep.calls.HelperState
 import com.sanjoyingti.sleep.calls.Line
 import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.calls.Trouble
 import com.sanjoyingti.sleep.calls.Why
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.CallsNow
+import com.sanjoyingti.sleep.ui.CutUi
+import com.sanjoyingti.sleep.ui.HelperActions
+import com.sanjoyingti.sleep.ui.HelperScreen
+import com.sanjoyingti.sleep.ui.HelperUi
 import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
@@ -86,6 +92,33 @@ class PreviewActivity : ComponentActivity() {
         callsNow = CallsNow.NOT_BACK,
     )
 
+    private fun cut(done: Boolean, working: Boolean = false, helper: HelperState = HelperState.READY, works: Boolean? = null) =
+        base.copy(
+            appsOn = true,
+            appsSettled = true,
+            callsOn = true,
+            mode = CallMode.NOT_REACHABLE,
+            keepsInternet = true,
+            lineNames = mapOf(0 to "Jio"),
+            others = emptyList(),
+            isCallerIdApp = false,
+            steps = listOf(CutStep(cutting = true, done = done, underWay = working)),
+            cut = CutUi(helper, works, stronger = false, strongerFailed = false),
+            callsNow = when {
+                !done || works == false -> CallsNow.RINGING
+                works == true -> CallsNow.STOPPED
+                else -> CallsNow.UNCHECKED
+            },
+        )
+
+    private fun cutBack(helper: HelperState, working: Boolean = false) = cut(done = false).copy(
+        callsOn = false,
+        comingBack = true,
+        steps = listOf(CutStep(cutting = false, done = false, underWay = working)),
+        cut = CutUi(helper, works = true, stronger = false, strongerFailed = false),
+        callsNow = CallsNow.NOT_BACK,
+    )
+
     private fun trouble(slot: Int, why: Why, at: String = "") = Trouble(slot, why, "100-200 a page", at)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,7 +126,9 @@ class PreviewActivity : ComponentActivity() {
         enableEdgeToEdge()
         val scene = intent.getStringExtra("scene").orEmpty()
         setContent {
-            if (scene.startsWith("allow")) {
+            if (scene.startsWith("helper")) {
+                SleepTheme(Quietness.NONE) { HelperScreen(helper(scene), NoActions) {} }
+            } else if (scene.startsWith("allow")) {
                 SleepTheme(Quietness.NONE) {
                     SetupScreen(
                         mode = CallMode.NOT_REACHABLE.takeUnless { scene == "allow_back" },
@@ -116,7 +151,32 @@ class PreviewActivity : ComponentActivity() {
         }
     }
 
+    private fun helper(scene: String) = HelperUi(
+        state = when (scene) {
+            "helper_get" -> HelperState.MISSING
+            "helper_old" -> HelperState.OLD
+            "helper_allow", "helper_refused" -> HelperState.NOT_ALLOWED
+            else -> HelperState.STOPPED
+        },
+        knownHere = scene == "helper_again",
+        seesPhone = scene != "helper_get",
+        hasDeveloperOptions = scene != "helper_developer",
+        hasUsbDebugging = scene !in setOf("helper_developer", "helper_usb"),
+        isRefused = scene == "helper_refused",
+    )
+
     private fun home(scene: String): HomeUi = when (scene) {
+        "cut_ready" -> cut(done = false).copy(callsOn = false, steps = emptyList(), appsOn = false)
+        "cut_working" -> cut(done = false, working = true)
+        "cut_check" -> cut(done = true)
+        "cut_check_airtel" -> cut(done = true).copy(others = listOf("Airtel"), lineNames = names)
+        "cut_done" -> cut(done = true, works = true)
+        "cut_fails" -> cut(done = true, works = false)
+        "cut_fails_too" -> cut(done = true, works = false).run { copy(cut = cut.copy(stronger = true)) }
+        "cut_no_helper" -> cut(done = false, helper = HelperState.STOPPED)
+        "cut_stuck" -> cut(done = false).run { copy(cut = cut.copy(trouble = trouble(0, Why.STILL_OPEN))) }
+        "cut_back" -> cutBack(HelperState.READY, working = true)
+        "cut_back_no_helper" -> cutBack(HelperState.STOPPED)
         "both_busy" -> base.copy(appsOn = true, appsSettled = true, callsOn = true, callsNow = CallsNow.STOPPED)
         "busy_only" -> base.copy(callsOn = true, callsNow = CallsNow.STOPPED)
         "contacts_ring" -> base.copy(callsOn = true, seesContacts = false, callsNow = CallsNow.CONTACTS_RING)
@@ -148,7 +208,20 @@ class PreviewActivity : ComponentActivity() {
         else -> base
     }
 
-    private object NoActions : HomeActions {
+    private object NoActions : HomeActions, HelperActions {
+        override fun setWay(keepsInternet: Boolean) = Unit
+        override fun setUpHelper() = Unit
+        override fun cutChecked(works: Boolean) = Unit
+        override fun tryStronger() = Unit
+        override fun tryCutAgain() = Unit
+        override fun pointsReset() = Unit
+        override fun copyReport() = Unit
+        override fun allowPhone() = Unit
+        override fun getHelper() = Unit
+        override fun openAboutPhone() = Unit
+        override fun openDeveloperOptions() = Unit
+        override fun openHelper() = Unit
+        override fun askHelper() = Unit
         override fun setApps(on: Boolean) = Unit
         override fun chooseApps() = Unit
         override fun setCalls(on: Boolean) = Unit

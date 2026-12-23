@@ -49,6 +49,16 @@ object Status {
     fun refreshCalls(context: Context) {
         val state = context.store.now
         val notification = when {
+            state.wantsCallsCut ->
+                if (context.cutter.isCut(state)) {
+                    base(context, "Calls to Jio are cut", "You can't make calls with Jio until you let them in again.")
+                        .addAction(Notification.Action.Builder(null, "Let calls in", callsBack(context)).build())
+                } else {
+                    base(context, "Stop phone calls is on", "Open the app to finish.")
+                }
+
+            state.hasCut -> base(context, "Calls to Jio can't come in yet", "Open the app to finish.")
+
             state.wantsSimsOff || state.wantsJioOff -> {
                 // Null means the app may not look, so nothing is claimed then.
                 val on = Sims(context).slotsOn()

@@ -23,8 +23,11 @@
     <!-- "Busy": Android hides calls from saved contacts unless the app may read contacts -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
-    <!-- "Switched off": see which SIMs are on -->
+    <!-- "Not reachable" and "Switched off": see which SIMs are on -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <!-- "Not reachable" with Jio's internet: see whether Jio's connection for calls is gone -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:name=".SleepApp"
@@ -98,5 +101,14 @@
         <receiver
             android:name=".NotificationActions"
             android:exported="false" />
+
+        <!-- Shizuku introduces itself here. Only the system and its tools may call it. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>

@@ -41,6 +41,12 @@ enum class Why {
     /** The phone did not accept the access point. */
     REFUSED,
 
+    /** Android did not change the access points for calls, or did not give up its service for calls. */
+    NOT_CUT,
+
+    /** The access point for calls is closed, but the phone kept its connection for calls. */
+    STILL_OPEN,
+
     /** The app itself broke. */
     MISTAKE,
 }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +13,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -20,10 +25,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sanjoyingti.sleep.CallMode
+import com.sanjoyingti.sleep.calls.CutStep
+import com.sanjoyingti.sleep.calls.HelperState
 import com.sanjoyingti.sleep.calls.PointStep
 import com.sanjoyingti.sleep.calls.ReconnectStep
 import com.sanjoyingti.sleep.calls.SimStep
@@ -48,11 +58,28 @@ enum class CallsNow {
 
     /** Jio is off, but calls to another SIM ring. */
     OTHERS_RING,
+
+    /** Only the calls to Jio are cut. Nobody has tried yet whether that works on this phone. */
+    UNCHECKED,
     STOPPED,
 
     /** Wanted again, but the phone is not yet as it was before. */
     NOT_BACK,
 }
+
+/** How it stands with cutting only the calls to Jio. */
+data class CutUi(
+    val helper: HelperState,
+    /** What a call from another phone showed, or null before that. */
+    val works: Boolean?,
+    val stronger: Boolean,
+    /** The phone restarted by itself with the stronger way. */
+    val strongerFailed: Boolean,
+    /** Why the last try did not work. */
+    val trouble: Trouble? = null,
+    /** Calls are allowed again, but the phone has not got its connection for them back yet. */
+    val isSlow: Boolean = false,
+)
 
 data class HomeUi(
     val appsOn: Boolean,
@@ -78,6 +105,10 @@ data class HomeUi(
     /** Why the last try did not work. */
     val trouble: Trouble?,
 
+    /** "Not reachable" cuts only the calls to Jio. Otherwise the SIM goes off. */
+    val keepsInternet: Boolean = false,
+    val cut: CutUi = CutUi(HelperState.MISSING, works = null, stronger = false, strongerFailed = false),
+
     /** Name of the access point that was selected before that of version 1.2, if it is known. */
     val oldPoint: String,
     /** Name of the SIM that gives mobile internet now, or null when none does. */
@@ -95,7 +126,14 @@ interface HomeActions {
     fun chooseApps()
     fun setCalls(on: Boolean)
     fun setMode(mode: CallMode)
+    fun setWay(keepsInternet: Boolean)
     fun setUp()
+    fun setUpHelper()
+    fun cutChecked(works: Boolean)
+    fun tryStronger()
+    fun tryCutAgain()
+    fun pointsReset()
+    fun copyReport()
     fun allowContacts()
     fun becomeCallerIdApp()
     fun tryAgain()
@@ -132,6 +170,8 @@ private val HomeUi.appsCut: Boolean get() = appsOn && appsSettled
 
 private val HomeUi.isUnderWay: Boolean get() = steps.any { it.underWay && !it.done }
 
+private val HomeUi.cutStep: CutStep? get() = steps.filterIsInstance<CutStep>().firstOrNull()
+
 /** The SIMs matter now, but the app may not look at them. */
 private val HomeUi.simsUnknown: Boolean
     get() = steps.isEmpty() && (comingBack || callsOn && mode != CallMode.BUSY)
@@ -159,6 +199,8 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
 
     CallsNow.OTHERS_RING -> "Jio is not reachable" to "Calls to ${others.inWords()} still ring."
 
+    CallsNow.UNCHECKED -> "Calls to Jio are cut" to "Check it once with a call, see below."
+
     CallsNow.NOT_BACK -> when {
         isUnderWay -> "Letting calls in again" to "This can take a minute."
         appsCut -> "Calls are not back yet" to "Finish below to get them. Apps are still cut off."
@@ -166,8 +208,11 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
     }
 
     CallsNow.RINGING -> when {
-        callsOn && isUnderWay && mode == CallMode.NOT_REACHABLE -> "Switching Jio off" to "This can take a minute."
-        callsOn && isUnderWay -> "Switching your SIMs off" to "This can take a minute."
+        callsOn && cutStep?.underWay == true -> "Cutting calls to Jio" to "This can take a minute."
+        callsOn && isUnderWay && mode == CallMode.NOT_REACHABLE && !keepsInternet ->
+            "Switching Jio off" to "This can take a minute."
+        callsOn && isUnderWay && mode == CallMode.SWITCHED_OFF -> "Switching your SIMs off" to "This can take a minute."
+        callsOn && isUnderWay -> "Getting ready" to "This can take a minute."
         appsCut && callsOn -> "Apps are cut off" to "Phone calls still ring until you finish below."
         appsCut -> "Apps are cut off" to "Phone calls still ring."
         callsOn -> "Phone calls still ring" to "Finish below to stop them."
@@ -222,7 +267,10 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
 
         when (ui.mode) {
             CallMode.BUSY -> BusyText(ui, actions)
-            CallMode.NOT_REACHABLE -> NotReachableText(ui, actions)
+            CallMode.NOT_REACHABLE -> {
+                WayChoice(ui.keepsInternet, actions::setWay)
+                if (ui.keepsInternet) CallsCutText(ui, actions) else NotReachableText(ui, actions)
+            }
             CallMode.SWITCHED_OFF -> SwitchedOffText(ui, actions)
         }
         if (ui.simsUnknown) {
@@ -234,6 +282,10 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
             )
         }
         if (ui.steps.isNotEmpty()) StepList(ui, actions)
+        if (ui.keepsInternet && ui.callsOn && ui.isDone) CutCheck(ui.cut, actions)
+        if (ui.cut.isSlow && !ui.callsOn) {
+            Warning("Calls to Jio may come in again, but the phone hasn't connected for them yet. If that stays so, restart it.")
+        }
         if (ui.problem != null) Warning(ui.problem)
     }
 }
@@ -324,6 +376,165 @@ private fun BusyText(ui: HomeUi, actions: HomeActions) {
         )
 
         else -> Quiet("Every call is declined before the phone rings. You can still make calls.")
+    }
+}
+
+/** The two ways to be not reachable. */
+@Composable
+private fun WayChoice(keepsInternet: Boolean, onChoose: (Boolean) -> Unit) {
+    Column(
+        Modifier
+            .padding(bottom = 10.dp)
+            .selectableGroup(),
+    ) {
+        Way(
+            "Keep Jio's internet on",
+            "Only the calls are cut. This is new and needs the free app Shizuku.",
+            keepsInternet,
+            "way_calls",
+        ) { onChoose(true) }
+        Way(
+            "Switch the Jio SIM off",
+            "Your internet then comes from Wi-Fi or another SIM.",
+            !keepsInternet,
+            "way_sim",
+        ) { onChoose(false) }
+    }
+}
+
+@Composable
+private fun Way(title: String, text: String, chosen: Boolean, tag: String, onChoose: () -> Unit) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(tag)
+            .selectable(selected = chosen, role = Role.RadioButton, onClick = onChoose)
+            .padding(vertical = 8.dp),
+    ) {
+        RadioButton(
+            selected = chosen,
+            onClick = null,
+            colors = RadioButtonDefaults.colors(selectedColor = palette.accent, unselectedColor = palette.quiet),
+            modifier = Modifier.padding(top = 1.dp),
+        )
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, style = Type.strong, color = palette.text)
+            Quiet(text)
+        }
+    }
+}
+
+@Composable
+private fun CallsCutText(ui: HomeUi, actions: HomeActions) {
+    val others = ui.others.inWords()
+    when {
+        ui.comingBack || ui.simsUnknown -> Unit
+
+        !ui.callsOn -> Quiet(
+            "People who call Jio hear that you're not reachable or switched off. Meanwhile you can't make calls with " +
+                "Jio, maybe not even emergency calls, and SMS may come late.",
+        )
+
+        ui.isDone -> {
+            Quiet(
+                "Jio's internet goes on. Until you turn this off, you can't make calls with Jio, maybe not even " +
+                    "emergency calls, and SMS may come late.",
+            )
+            if (others.isNotEmpty()) OtherCalls(ui, others, actions)
+        }
+
+        ui.isUnderWay && ui.cutStep?.underWay != true -> Quiet(AT_WORK)
+    }
+}
+
+/** Only a call from another phone can show what callers hear. */
+@Composable
+private fun CutCheck(cut: CutUi, actions: HomeActions) {
+    when {
+        cut.works == true -> LinkButton("It rings after all", "cut_fails") { actions.cutChecked(false) }
+
+        cut.works == null -> {
+            Text(
+                "Check it once",
+                Modifier
+                    .padding(top = 18.dp)
+                    .semantics { heading() },
+                style = Type.strong,
+                color = LocalPalette.current.text,
+            )
+            Quiet("Call your Jio number from another phone. What does the caller hear?")
+            Actions {
+                MainButton("Not reachable or switched off", "cut_works") { actions.cutChecked(true) }
+                LinkButton("It rings or is busy", "cut_fails") { actions.cutChecked(false) }
+            }
+        }
+
+        else -> {
+            Warning(
+                when {
+                    cut.stronger -> "Then cutting only the calls doesn't work on this phone. Busy still works, and so " +
+                        "does switching the Jio SIM off while you have Wi-Fi."
+                    cut.strongerFailed -> "The gentle way isn't enough on this phone, and it restarted after the " +
+                        "stronger one. Busy still works, and so does switching the Jio SIM off while you have Wi-Fi."
+                    else -> "Then the gentle way isn't enough on this phone. $STRONGER"
+                },
+            )
+            Actions {
+                if (cut.canGoFurther) MainButton("Try the stronger way", "try_stronger", onClick = actions::tryStronger)
+                LinkButton("Copy details", "copy_report", actions::copyReport)
+            }
+        }
+    }
+}
+
+private val CutUi.canGoFurther: Boolean get() = !stronger && !strongerFailed
+
+private const val STRONGER =
+    "There is a stronger one: it takes the phone's service for calls away until you let calls in again or restart " +
+        "the phone. It worked on one Galaxy, while another one restarted by itself."
+
+/** What to do when the calls to Jio are not yet cut, or not yet back. */
+@Composable
+private fun CutHelp(step: CutStep, cut: CutUi, actions: HomeActions) {
+    val isThere = cut.helper == HelperState.READY
+    when {
+        step.cutting && !isThere -> {
+            Warning("Shizuku isn't running, so the app can't cut the calls to Jio now.")
+            Actions { MainButton("Start Shizuku", "set_up_helper", onClick = actions::setUpHelper) }
+        }
+
+        step.cutting && cut.trouble != null -> {
+            val further = if (cut.canGoFurther && cut.trouble.why != Why.NO_JIO) STRONGER else null
+            Warning(listOfNotNull(cut.trouble.inWords(emptyMap(), comingBack = false), further).joinToString(" "))
+            Actions {
+                MainButton("Try again", "try_cut_again", onClick = actions::tryCutAgain)
+                if (further != null) LinkButton("Try the stronger way", "try_stronger", actions::tryStronger)
+                LinkButton("Copy details", "copy_report", actions::copyReport)
+            }
+        }
+
+        step.cutting -> Unit
+
+        cut.stronger -> {
+            Warning("Calls to Jio come in again when Shizuku runs, or when you restart the phone.")
+            Actions { MainButton("Start Shizuku", "set_up_helper", onClick = actions::setUpHelper) }
+        }
+
+        else -> {
+            val reason = if (isThere) cut.trouble?.inWords(emptyMap(), comingBack = true) else "Shizuku isn't running."
+            Warning(
+                "${reason.orEmpty()} You can let calls in without it, also without Wi-Fi: open the access points of " +
+                    "Jio, tap the three dots at the top and then Reset to default.",
+            )
+            Actions {
+                MainButton("Open access points", "open_points", onClick = actions::openAccessPoints)
+                LinkButton("I've reset them", "points_reset", actions::pointsReset)
+                if (isThere) LinkButton("Try again", "try_cut_again", actions::tryCutAgain)
+                else LinkButton("Start Shizuku", "set_up_helper", actions::setUpHelper)
+                if (isThere) LinkButton("Copy details", "copy_report", actions::copyReport)
+            }
+        }
     }
 }
 
@@ -425,9 +636,11 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
         StepRow(index + 1, step.inWords(), detail = null, done = step.done, underWay = step.underWay)
     }
     if (ui.isUnderWay || ui.isDone) return
+    val left = ui.steps.first { !it.done }
+    if (left is CutStep) return CutHelp(left, ui.cut, actions)
 
     // The access point comes first, so as long as that is not done, it is what the app is stuck at.
-    val atPoint = ui.steps.firstOrNull { !it.done } is PointStep
+    val atPoint = left is PointStep
     val problem = ui.trouble?.inWords(ui.lineNames, ui.comingBack)
     val hint = when {
         problem == null -> null
@@ -465,6 +678,12 @@ private fun Step.inWords(): String = when (this) {
         underWay -> "Reconnecting Jio"
         else -> "Jio has to reconnect"
     }
+
+    is CutStep -> when {
+        done -> "The calls to Jio are cut"
+        underWay -> if (cutting) "Cutting the calls to Jio" else "Letting calls to Jio in again"
+        else -> if (cutting) "The calls to Jio are not cut yet" else "The calls to Jio are still cut"
+    }
 }
 
 private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): String {
@@ -489,6 +708,8 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
         Why.OTHER_SIM -> "The app did not find Jio's access points on the phone's page."
         Why.STUCK -> "The app got stuck on the phone's page for access points."
         Why.REFUSED -> "The phone did not accept the access point. It says: $at"
+        Why.NOT_CUT -> "Android did not go along with it. It says: $at"
+        Why.STILL_OPEN -> "The gentle way does nothing on this phone: its connection for calls stays up."
         Why.MISTAKE -> "Something in the app itself went wrong."
     }
 }

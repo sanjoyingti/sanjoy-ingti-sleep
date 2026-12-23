@@ -3,6 +3,9 @@ package com.sanjoyingti.sleep
 import android.app.Application
 import android.content.Context
 import com.sanjoyingti.sleep.calls.Autopilot
+import com.sanjoyingti.sleep.calls.CallLine
+import com.sanjoyingti.sleep.calls.Cutter
+import com.sanjoyingti.sleep.calls.Helper
 
 class SleepApp : Application() {
 
@@ -12,10 +15,14 @@ class SleepApp : Application() {
     lateinit var autopilot: Autopilot
         private set
 
+    lateinit var cutter: Cutter
+        private set
+
     override fun onCreate() {
         super.onCreate()
         store = Store(this)
         autopilot = Autopilot(this)
+        cutter = Cutter(this, Helper(this), CallLine(this))
         Status.createChannel(this)
     }
 }
@@ -26,3 +33,6 @@ val Context.store: Store
 
 val Context.autopilot: Autopilot
     get() = (applicationContext as SleepApp).autopilot
+
+val Context.cutter: Cutter
+    get() = (applicationContext as SleepApp).cutter

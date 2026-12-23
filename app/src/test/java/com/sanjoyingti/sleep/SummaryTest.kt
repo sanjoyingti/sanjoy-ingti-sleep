@@ -1,5 +1,6 @@
 package com.sanjoyingti.sleep
 
+import com.sanjoyingti.sleep.calls.CutStep
 import com.sanjoyingti.sleep.calls.Line
 import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.ui.AppSummary
@@ -67,5 +68,17 @@ class SummaryTest {
         val ui = ui(apps = true, switch = true, now = CallsNow.RINGING).copy(mode = CallMode.SWITCHED_OFF, steps = steps)
         assertEquals("Switching your SIMs off", ui.summary().first)
         assertEquals("Calls are not back yet", ui.copy(callsNow = CallsNow.NOT_BACK, steps = emptyList()).summary().first)
+    }
+
+    @Test
+    fun `cutting only the calls is not praised before someone has tried it`() {
+        val ui = ui(apps = true, switch = true, now = CallsNow.RINGING)
+            .copy(mode = CallMode.NOT_REACHABLE, keepsInternet = true, steps = listOf(CutStep(cutting = true, done = false, underWay = true)))
+        assertEquals("Cutting calls to Jio", ui.summary().first)
+        val cut = ui.copy(callsNow = CallsNow.UNCHECKED, steps = listOf(CutStep(cutting = true, done = true, underWay = false)))
+        assertEquals("Calls to Jio are cut" to "Check it once with a call, see below.", cut.summary())
+        assertEquals(Quietness.PARTLY, cut.quietness())
+        val back = ui.copy(callsNow = CallsNow.NOT_BACK, callsOn = false, steps = listOf(CutStep(cutting = false, done = false, underWay = true)))
+        assertEquals("Letting calls in again", back.summary().first)
     }
 }

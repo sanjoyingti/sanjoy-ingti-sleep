@@ -1,0 +1,231 @@
+package com.sanjoyingti.sleep.calls
+
+import android.content.Context
+import android.provider.Settings
+import android.telephony.TelephonyManager
+import android.util.Log
+import com.sanjoyingti.sleep.Closed
+import com.sanjoyingti.sleep.QuietPoint
+import com.sanjoyingti.sleep.State
+import com.sanjoyingti.sleep.Unbound
+import com.sanjoyingti.sleep.store
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Cuts only the calls to Jio and brings them back, with the help of Shizuku. It opens no pages and presses
+ * nothing, so it goes to work by itself whenever the phone is not as the user wants it and Shizuku is there.
+ */
+class Cutter(private val context: Context, val helper: Helper, val line: CallLine) {
+
+    sealed interface Status {
+        data object Idle : Status
+        data class Working(val cutting: Boolean) : Status
+        data class Stuck(val trouble: Trouble) : Status
+    }
+
+    private val sims = Sims(context)
+    private val cut = CallCut(helper)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _status = MutableStateFlow<Status>(Status.Idle)
+    val status: StateFlow<Status> = _status
+
+    /** What the user wanted when the app got stuck. It does not try the same again by itself. */
+    private var gaveUpOn: Pair<Boolean, Boolean>? = null
+    private val tries = MutableStateFlow(0)
+
+    private val _isSlow = MutableStateFlow(false)
+
+    /** Calls are allowed again, but the phone has not got its connection for them back yet. */
+    val isSlow: StateFlow<Boolean> = _isSlow
+
+    init {
+        scope.launch {
+            // What changes while it is at work is looked at afterwards, all at once.
+            combine(context.store.state, helper.state, line.open, tries) { _, _, _, _ -> }.conflate().collect {
+                noticeReset()
+                if (helper.state.value == HelperState.READY) {
+                    context.store.update { copy(hadHelper = true) }
+                    if (isDue(context.store.now)) work()
+                }
+            }
+        }
+    }
+
+    /** The user has reset the access points by hand. It shows in the connection for calls being there again. */
+    private fun noticeReset() {
+        val state = context.store.now
+        if (state.closed?.isComplete != true || state.wantsCallsCut) return
+        if (sims.jio()?.let { line.isOpen(it.subscriptionId) } == true) context.store.update { copy(closed = null) }
+    }
+
+    /** What the app has changed on the phone does what it should, as far as the app can tell. */
+    fun isCut(state: State): Boolean = when {
+        state.stronger -> state.unbound != null
+        state.closed?.isComplete != true -> false
+        // The connection is there again: someone has reset the access points, or the phone got an update.
+        else -> sims.jio()?.let { line.isOpen(it.subscriptionId) } != true
+    }
+
+    fun isNeeded(state: State): Boolean = if (state.wantsCallsCut) !isCut(state) else state.hasCut
+
+    private fun wish(state: State) = state.wantsCallsCut to state.stronger
+
+    private fun isDue(state: State) = isNeeded(state) && gaveUpOn != wish(state) &&
+        // The SIM itself has to come on first.
+        !(state.wantsCallsCut && Plan.next(state, sims.slotsOn().orEmpty()) != null)
+
+    fun tryAgain() {
+        gaveUpOn = null
+        _status.value = Status.Idle
+        tries.value++
+    }
+
+    private suspend fun work() {
+        val wanted = wish(context.store.now)
+        _isSlow.value = false
+        _status.value = Status.Working(wanted.first)
+        val trouble = try {
+            bringTo(wanted)
+        } catch (refused: Refused) {
+            Trouble(sims.jio()?.simSlotIndex, Why.NOT_CUT, "", refused.message.orEmpty())
+        } catch (mistake: RuntimeException) {
+            Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
+        }
+        if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}")
+        helper.look()
+        // Without Shizuku there is nothing to try. It goes on by itself when that is back.
+        val isOver = trouble == null || wish(context.store.now) != wanted || helper.state.value != HelperState.READY
+        gaveUpOn = if (isOver) null else wanted
+        _status.value = if (isOver) Status.Idle else Status.Stuck(trouble!!)
+        // It may have to go on with what the user wants by now.
+        tries.value++
+    }
+
+    private suspend fun bringTo(wanted: Pair<Boolean, Boolean>): Trouble? {
+        val (cutting, stronger) = wanted
+        val state = context.store.now
+        if (state.closed != null && (!cutting || stronger)) openPoints(state.closed)
+        if (state.unbound != null && (!cutting || !stronger)) {
+            cut.bind(state.unbound.slot)
+            context.store.update { copy(unbound = null) }
+        }
+        if (!cutting) return null
+
+        if (state.quietPoint != QuietPoint.GONE || state.reconnect) {
+            cut.dropQuiet()
+            context.store.update { copy(quietPoint = QuietPoint.GONE, oldPoint = "", reconnect = false) }
+        }
+        val jio = withTimeoutOrNull(SIM_PATIENCE) {
+            var sim = sims.jio()
+            while (sim == null) {
+                delay(500)
+                sim = sims.jio()
+            }
+            sim
+        } ?: return Trouble(null, Why.NO_JIO, "")
+        return if (stronger) unbind(jio.simSlotIndex) else closePoints(jio.simSlotIndex, jio.subscriptionId)
+    }
+
+    private suspend fun closePoints(slot: Int, subscription: Int): Trouble? {
+        val sawLine = line.isOpen(subscription)
+        val before = context.store.now.closed?.before.orEmpty()
+        cut.close(subscription, network(subscription), before) { noted ->
+            context.store.update { copy(closed = Closed(noted, isComplete = false, sawLine)) }
+        }
+        // A call that is under way keeps the connection up until it ends.
+        val isGone = !sawLine || waitFor(GOES_WITHIN) { !line.isOpen(subscription) || !context.store.now.wantsCallsCut }
+        val closed = context.store.now.closed ?: return null
+        if (isGone) {
+            context.store.update { copy(closed = closed.copy(isComplete = true)) }
+            return null
+        }
+        openPoints(closed)
+        return Trouble(slot, Why.STILL_OPEN, "")
+    }
+
+    private suspend fun openPoints(closed: Closed) {
+        val subscription = sims.jio()?.subscriptionId
+        cut.open(closed.before)
+        context.store.update { copy(closed = null) }
+        if (closed.sawLine && subscription != null) _isSlow.value = !waitFor(BACK_WITHIN) { line.isOpen(subscription) }
+    }
+
+    private suspend fun unbind(slot: Int): Trouble? {
+        // Written down first, because the phone may restart from it.
+        val starts = startsOf(context)
+        context.store.update { copy(unbound = Unbound(slot, starts, System.currentTimeMillis())) }
+        context.store.flush()
+        try {
+            cut.unbind(slot)
+        } catch (refused: Refused) {
+            context.store.update { copy(unbound = null) }
+            throw refused
+        }
+        return null
+    }
+
+    private suspend fun waitFor(millis: Long, what: () -> Boolean): Boolean = withTimeoutOrNull(millis) {
+        while (!what()) delay(300)
+        true
+    } ?: false
+
+    /** The number of the operator, such as 405857. */
+    private fun network(subscription: Int): String =
+        context.getSystemService(TelephonyManager::class.java).createForSubscriptionId(subscription).simOperator.orEmpty()
+
+    suspend fun report(): String {
+        val jio = sims.jio()
+        val state = context.store.now
+        return "Shizuku ${helper.state.value}, connections for calls ${line.open.value}, Jio ${jio?.subscriptionId} " +
+            "in slot ${jio?.simSlotIndex}\nclosed ${state.closed}, unbound ${state.unbound}, " +
+            "stronger ${state.stronger}, works ${state.cutWorks}\n" +
+            cut.report(jio?.subscriptionId, jio?.simSlotIndex, jio?.subscriptionId?.let(::network).orEmpty())
+    }
+
+    companion object {
+        /**
+         * The stronger way ends when the phone restarts, so calls come in again.
+         *
+         * @return what to tell the user about it, or null when nothing like that has happened.
+         */
+        fun noticeRestart(context: Context): String? {
+            val unbound = context.store.now.unbound ?: return null
+            if (startsOf(context) == unbound.starts) return null
+            val byItself = System.currentTimeMillis() - unbound.at < SUSPICIOUS_WITHIN
+            context.store.update {
+                copy(
+                    unbound = null,
+                    callsStopped = callsStopped && !wantsCallsCut,
+                    stronger = stronger && !byItself,
+                    strongerFailed = strongerFailed || byItself,
+                )
+            }
+            return if (byItself) {
+                "It restarted soon after calls were cut in the stronger way, so the app won't use that way again."
+            } else {
+                "People can call Jio again. Open the app to stop that."
+            }
+        }
+
+        private const val SUSPICIOUS_WITHIN = 5 * 60_000L
+
+        private const val TAG = "Cutter"
+        private const val SIM_PATIENCE = 30_000L
+        private const val GOES_WITHIN = 40_000L
+        private const val BACK_WITHIN = 20_000L
+
+        /** How often the phone has been started. */
+        fun startsOf(context: Context): Int =
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+    }
+}

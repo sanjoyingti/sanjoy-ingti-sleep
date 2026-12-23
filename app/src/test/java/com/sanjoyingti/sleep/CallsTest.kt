@@ -207,7 +207,8 @@ class PlanTest {
 
     @Test
     fun `from every state every wish is reached, and in the end everything is as it was`() {
-        val wishes = CallMode.entries + null
+        val wishes = CallMode.entries.map { it to false } + (CallMode.NOT_REACHABLE to true) + (null to false)
+        fun State.wants(wish: Pair<CallMode?, Boolean>) = copy(keepsInternet = wish.second).wants(wish.first)
         for (data in listOf(0, 1)) for (point in QuietPoint.entries) for (reconnect in listOf(true, false))
             for (off in listOf(emptyList(), listOf(0), listOf(1), Steps.orderOn(listOf(0, 1), data)))
                 for (from in wishes) for (to in wishes) {
@@ -215,10 +216,13 @@ class PlanTest {
                     val on = setOf(0, 1) - off.toSet()
                     val phone = PretendPhone(on, if (data in on) data else on.singleOrNull())
                     val state = start.copy(quietPoint = point, reconnect = reconnect, simsOff = off, dataSlot = data)
-                    val between = phone.run(state.wants(from).wants(to))
+                    val between = phone.run(state.wants(from).wants(to)).let {
+                        // The rest is done without the phone's settings pages.
+                        if (it.wantsCallsCut) it.copy(quietPoint = QuietPoint.GONE, reconnect = false) else it
+                    }
                     val wanted = when (to) {
-                        CallMode.NOT_REACHABLE -> setOf(1)
-                        CallMode.SWITCHED_OFF -> emptySet()
+                        CallMode.NOT_REACHABLE to false -> setOf(1)
+                        CallMode.SWITCHED_OFF to false -> emptySet()
                         else -> setOf(0, 1)
                     }
                     assertEquals(name, wanted, phone.on)
@@ -230,6 +234,23 @@ class PlanTest {
                     assertEquals(name, data, phone.data)
                     assertFalse(name, Plan.isComingBack(end))
                 }
+    }
+
+    @Test
+    fun `cutting only the calls leaves the SIMs alone, and brings back what is off`() {
+        val cut = start.copy(keepsInternet = true).wants(CallMode.NOT_REACHABLE)
+        assertNull(Plan.next(cut, setOf(0, 1)))
+        assertNull(Plan.next(cut.copy(quietPoint = QuietPoint.SELECTED, reconnect = true), setOf(0, 1)))
+        assertTrue(cut.wantsCallsCut && !cut.wantsJioOff)
+        assertFalse(cut.copy(callsStopped = false).wantsCallsCut)
+
+        val phone = PretendPhone()
+        val jioOff = phone.run(start.wants(CallMode.NOT_REACHABLE))
+        phone.pressed.clear()
+        val state = phone.run(jioOff.copy(keepsInternet = true))
+        assertEquals(listOf("Airtel off", "Jio on", "Airtel on"), phone.pressed)
+        assertEquals(0, phone.data)
+        assertEquals(emptyList<Int>(), state.simsOff)
     }
 
     @Test

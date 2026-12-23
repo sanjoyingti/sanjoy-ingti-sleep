@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -51,6 +53,10 @@ import com.sanjoyingti.sleep.apps.CutoffService
 import com.sanjoyingti.sleep.apps.InstalledApp
 import com.sanjoyingti.sleep.calls.Autopilot
 import com.sanjoyingti.sleep.calls.Carriers
+import com.sanjoyingti.sleep.calls.CutStep
+import com.sanjoyingti.sleep.calls.Cutter
+import com.sanjoyingti.sleep.calls.Helper
+import com.sanjoyingti.sleep.calls.HelperState
 import com.sanjoyingti.sleep.calls.Line
 import com.sanjoyingti.sleep.calls.LineMonitor
 import com.sanjoyingti.sleep.calls.Pages
@@ -61,6 +67,10 @@ import com.sanjoyingti.sleep.calls.Steps
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.AppsScreen
 import com.sanjoyingti.sleep.ui.CallsNow
+import com.sanjoyingti.sleep.ui.CutUi
+import com.sanjoyingti.sleep.ui.HelperActions
+import com.sanjoyingti.sleep.ui.HelperScreen
+import com.sanjoyingti.sleep.ui.HelperUi
 import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
@@ -75,14 +85,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { HOME, APPS, SETUP }
+private enum class Screen { HOME, APPS, SETUP, HELPER }
 
-/** Shown before Android asks something, so the question makes sense when it comes. */
-private enum class Explain { VPN, BUSY }
+/** Shown before Android asks something, or before something is cut that the user may need. */
+private enum class Explain { VPN, BUSY, CUT, STRONGER }
+
+/** How the user wants calls to be stopped. */
+private data class Goal(val mode: CallMode, val keepsInternet: Boolean) {
+    val cutsCalls: Boolean get() = mode == CallMode.NOT_REACHABLE && keepsInternet
+}
 
 private class Installed(val apps: List<InstalledApp>, val defaultAllowed: Set<String>)
 
-class MainActivity : ComponentActivity(), HomeActions, Pages {
+class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
 
     private val lineMonitor by lazy { LineMonitor(this) }
     private val catalog by lazy { AppCatalog(this) }
@@ -96,13 +111,15 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private var hasShortcut by mutableStateOf(false)
     private var beenToAccessibility by mutableStateOf(false)
     private var hasSecondProfile by mutableStateOf(false)
+    private var hasDeveloperOptions by mutableStateOf(false)
+    private var hasUsbDebugging by mutableStateOf(false)
     private var problem by mutableStateOf<String?>(null)
 
     private var screen by mutableStateOf(Screen.HOME)
     private var explain by mutableStateOf<Explain?>(null)
 
     /** The page that asks for permissions was opened by the switch, so calls are stopped like this after it. */
-    private var afterSetup by mutableStateOf<CallMode?>(null)
+    private var afterSetup by mutableStateOf<Goal?>(null)
 
     /** Android is asked for what "Busy" needs in order to start it. */
     private var startsBusy = false
@@ -132,14 +149,14 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                 problem = "Calls can only be declined while this app is the caller ID and spam app."
             }
             !seesContacts -> askForContacts()
-            startsBusy -> stopCalls(CallMode.BUSY)
+            startsBusy -> stopCalls(Goal(CallMode.BUSY, store.now.keepsInternet))
         }
     }
 
     private val askContacts = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         readAccess()
         if (!seesContacts && refusedByItself()) openAppSettings()
-        if (startsBusy) stopCalls(CallMode.BUSY)
+        if (startsBusy) stopCalls(Goal(CallMode.BUSY, store.now.keepsInternet))
     }
 
     private val askPhone = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -160,6 +177,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         savedInstanceState?.let {
             screen = Screen.entries[it.getInt("screen")]
             afterSetup = CallMode.entries.getOrNull(it.getInt("afterSetup", -1))
+                ?.let { mode -> Goal(mode, it.getBoolean("afterSetupKeepsInternet")) }
             startsBusy = it.getBoolean("startsBusy")
             beenToAccessibility = it.getBoolean("beenToAccessibility")
             // What the app was once opened for has been done long ago.
@@ -178,6 +196,9 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         }
 
         lifecycleScope.launch { SimSwitchService.connected.collect(::goOnWith) }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { cutter.helper.state.collect { continueAfterSetup() } }
+        }
 
         setContent { Content() }
     }
@@ -185,7 +206,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("screen", screen.ordinal)
-        outState.putInt("afterSetup", afterSetup?.ordinal ?: -1)
+        outState.putInt("afterSetup", afterSetup?.mode?.ordinal ?: -1)
+        outState.putBoolean("afterSetupKeepsInternet", afterSetup?.keepsInternet == true)
         outState.putBoolean("startsBusy", startsBusy)
         outState.putBoolean("beenToAccessibility", beenToAccessibility)
     }
@@ -194,6 +216,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         super.onStart()
         lineMonitor.start()
         CutoffService.resume(this)
+        Cutter.noticeRestart(this)?.let { problem = "The phone has restarted. $it" }
         Status.refreshCalls(this)
         visits++
         ContextCompat.registerReceiver(this, appChanges, AppCatalog.CHANGES, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -239,6 +262,9 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         canPress = SimSwitchService.isAllowed(this)
         hasShortcut = SimSwitchService.hasShortcut(this)
         hasSecondProfile = getSystemService(UserManager::class.java).userProfiles.size > 1
+        cutter.helper.look()
+        hasDeveloperOptions = Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        hasUsbDebugging = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -250,6 +276,10 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         val internet by lineMonitor.internet.collectAsStateWithLifecycle()
         val lacksInternet by lineMonitor.lacksInternet.collectAsStateWithLifecycle()
         val work by autopilot.status.collectAsStateWithLifecycle()
+        val cutting by cutter.status.collectAsStateWithLifecycle()
+        val helper by cutter.helper.state.collectAsStateWithLifecycle()
+        val isSlow by cutter.isSlow.collectAsStateWithLifecycle()
+        val callLine by cutter.line.open.collectAsStateWithLifecycle()
 
         // Read together, so the list can never be changed before the browsers in it are known.
         val installed by produceState<Installed?>(null, visits) {
@@ -262,11 +292,21 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             value = withContext(Dispatchers.IO) { summarise(known, allowed) }
         }
 
-        val ui = describe(state, wallUp, lines, work, summary).copy(
+        // The connection for calls may come and go while nothing else changes.
+        val isCut = remember(state, callLine, lines, cutting) { cutter.isCut(state) }
+        val ui = describe(state, wallUp, lines, work, summary, cutting, isCut).copy(
             internetOver = lines.firstOrNull { it.slot == internet }?.name,
             lacksInternet = lacksInternet,
+            cut = CutUi(
+                helper = helper,
+                works = state.cutWorks,
+                stronger = state.stronger,
+                strongerFailed = state.strongerFailed,
+                trouble = (cutting as? Cutter.Status.Stuck)?.trouble,
+                isSlow = isSlow,
+            ),
         )
-        val atWork = work is Autopilot.Status.Working
+        val atWork = work is Autopilot.Status.Working || cutting is Cutter.Status.Working
         LaunchedEffect(atWork, lines, state) { if (!atWork) settle() }
         LaunchedEffect(atWork, state.simsOff, state.dataSlot) { if (!atWork) tellIfDataMoved() }
         LaunchedEffect(atWork, ui.callsNow) { if (!atWork) afterWork(ui) }
@@ -284,7 +324,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                         },
                     )
                     Screen.SETUP -> SetupScreen(
-                        mode = afterSetup ?: state.callMode.takeIf { state.callsStopped },
+                        mode = afterSetup?.mode ?: state.callMode.takeIf { state.callsStopped },
                         seesPhone = seesPhone,
                         canPress = canPress,
                         hasShortcut = hasShortcut,
@@ -296,11 +336,23 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                         onByHand = ::doByHand,
                         onBack = ::leaveSetup,
                     )
+                    Screen.HELPER -> HelperScreen(
+                        HelperUi(
+                            state = helper,
+                            knownHere = state.hadHelper,
+                            seesPhone = seesPhone,
+                            hasDeveloperOptions = hasDeveloperOptions,
+                            hasUsbDebugging = hasUsbDebugging,
+                            isRefused = cutter.helper.isRefused,
+                        ),
+                        this@MainActivity,
+                        ::leaveSetup,
+                    )
                 }
                 Explanation()
             }
             BackHandler(enabled = screen != Screen.HOME) {
-                if (screen == Screen.SETUP) leaveSetup() else screen = Screen.HOME
+                if (screen == Screen.APPS) screen = Screen.HOME else leaveSetup()
             }
         }
     }
@@ -321,16 +373,25 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         lines: List<Line>,
         work: Autopilot.Status,
         apps: AppSummary?,
+        cutting: Cutter.Status,
+        isCut: Boolean,
     ): HomeUi {
-        val comingBack = Plan.isComingBack(state)
+        val comingBack = Plan.isComingBack(state) || state.hasCut && !state.wantsCallsCut
         val others = lines.filter { it.on && !Carriers.isJio(it.name) }.map { it.name }
-        val steps = Steps.of(state, lines, underWay = work is Autopilot.Status.Working)
+        val cutStep = CutStep(
+            cutting = state.wantsCallsCut,
+            done = state.wantsCallsCut && isCut && cutting !is Cutter.Status.Working,
+            underWay = cutting is Cutter.Status.Working,
+        ).takeIf { lines.isNotEmpty() && (state.wantsCallsCut || state.hasCut) }
+        val steps = Steps.of(state, lines, underWay = work is Autopilot.Status.Working) + listOfNotNull(cutStep)
         val done = steps.isNotEmpty() && steps.all { it.done }
         val callsNow = when {
             state.wantsSimsOff && done -> CallsNow.STOPPED
             // Until the app is through, and whatever still gets in then, is declined if the app is able to.
             state.callsStopped && isCallerIdApp && seesContacts -> CallsNow.STOPPED
-            state.wantsJioOff && done -> if (others.isEmpty()) CallsNow.STOPPED else CallsNow.OTHERS_RING
+            state.wantsCallsCut && done && state.cutWorks == null -> CallsNow.UNCHECKED
+            (state.wantsJioOff || state.wantsCallsCut && state.cutWorks == true) && done ->
+                if (others.isEmpty()) CallsNow.STOPPED else CallsNow.OTHERS_RING
             state.callsStopped && isCallerIdApp -> CallsNow.CONTACTS_RING
             state.callsStopped -> CallsNow.RINGING
             comingBack && !done -> CallsNow.NOT_BACK
@@ -351,6 +412,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             steps = steps,
             comingBack = comingBack,
             trouble = (work as? Autopilot.Status.Stuck)?.trouble,
+            keepsInternet = state.keepsInternet,
             oldPoint = state.oldPoint,
             oldDiverts = state.oldDiverts.map { state.lineNames[it] ?: "SIM ${it + 1}" },
             problem = problem,
@@ -382,7 +444,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private fun afterWork(ui: HomeUi) {
         Status.refreshCalls(this)
         // Not earlier, because the question would have covered the page the app works on.
-        if (ui.callsOn && ui.callsNow in setOf(CallsNow.STOPPED, CallsNow.OTHERS_RING)) offerReminders()
+        if (ui.callsOn && ui.callsNow in setOf(CallsNow.STOPPED, CallsNow.OTHERS_RING, CallsNow.UNCHECKED)) offerReminders()
     }
 
     // Apps
@@ -409,7 +471,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     override fun setCalls(on: Boolean) {
         problem = null
         if (on) {
-            startStoppingCalls(store.now.callMode)
+            startStoppingCalls(Goal(store.now.callMode, store.now.keepsInternet))
         } else {
             store.update { copy(callsStopped = false) }
             Status.refreshCalls(this)
@@ -418,25 +480,55 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     }
 
     override fun setMode(mode: CallMode) {
-        if (mode == store.now.callMode) return
+        if (mode != store.now.callMode) change(Goal(mode, store.now.keepsInternet))
+    }
+
+    override fun setWay(keepsInternet: Boolean) {
+        if (keepsInternet != store.now.keepsInternet) change(Goal(store.now.callMode, keepsInternet))
+    }
+
+    private fun change(goal: Goal) {
         problem = null
         if (store.now.callsStopped) {
             // The old way stays in force until the new one is ready, so the phone never rings in between.
-            startStoppingCalls(mode)
+            startStoppingCalls(goal)
         } else {
-            store.update { copy(callMode = mode) }
+            take(goal)
         }
     }
 
+    private fun take(goal: Goal) = store.update {
+        // Whoever comes back to cutting calls after it did not work gets to try it afresh.
+        val afresh = goal.keepsInternet && !keepsInternet && cutWorks == false
+        copy(
+            callMode = goal.mode,
+            keepsInternet = goal.keepsInternet,
+            cutWorks = if (afresh) null else cutWorks,
+            stronger = stronger && !afresh,
+        )
+    }
+
     /** Asks for whatever is still missing first; [stopCalls] follows once it is there. */
-    private fun startStoppingCalls(mode: CallMode) {
+    private fun startStoppingCalls(goal: Goal) {
         readAccess()
         when {
             // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
-            mode == CallMode.BUSY -> if (isCallerIdApp) stopCalls(mode) else explain = Explain.BUSY
-            seesPhone && (canPress || lacksJio(mode)) -> stopCalls(mode)
+            goal.mode == CallMode.BUSY -> if (isCallerIdApp) stopCalls(goal) else explain = Explain.BUSY
+            seesPhone && lacksJio(goal.mode) -> stopCalls(goal)
+            goal.cutsCalls -> when {
+                !seesPhone || cutter.helper.state.value != HelperState.READY -> {
+                    afterSetup = goal
+                    screen = Screen.HELPER
+                }
+                !store.now.knowsCut -> {
+                    afterSetup = goal
+                    explain = Explain.CUT
+                }
+                else -> stopCalls(goal)
+            }
+            seesPhone && canPress -> stopCalls(goal)
             else -> {
-                afterSetup = mode
+                afterSetup = goal
                 screen = Screen.SETUP
             }
         }
@@ -447,13 +539,14 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         return mode == CallMode.NOT_REACHABLE && store.now.lineNames.values.none(Carriers::isJio)
     }
 
-    private fun stopCalls(mode: CallMode) {
+    private fun stopCalls(goal: Goal) {
         startsBusy = false
-        if (lacksJio(mode)) {
-            problem = "The app does not see a Jio SIM, so there is nothing to switch off."
+        if (lacksJio(goal.mode)) {
+            problem = "The app does not see a Jio SIM, so there is nothing to stop."
             return
         }
-        store.update { copy(callsStopped = true, callMode = mode) }
+        take(goal)
+        store.update { copy(callsStopped = true) }
         Status.refreshCalls(this)
         goThere()
     }
@@ -463,6 +556,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         readAccess()
         lineMonitor.refresh()
         settle()
+        cutter.tryAgain()
         when {
             !autopilot.isNeeded -> autopilot.stop()
             seesPhone && canPress -> autopilot.start()
@@ -509,11 +603,69 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     /** Does what the user wanted in the first place as soon as Android allows it. */
     private fun continueAfterSetup() {
-        if (screen != Screen.SETUP || !seesPhone) return
-        val mode = afterSetup
-        if (!canPress && (mode != null || autopilot.isNeeded)) return
+        if (!seesPhone) return
+        val goal = afterSetup
+        when (screen) {
+            Screen.SETUP -> if (!canPress && (goal != null || autopilot.isNeeded)) return
+            Screen.HELPER -> if (cutter.helper.state.value != HelperState.READY) return
+            else -> return
+        }
+        val wasHelper = screen == Screen.HELPER
         leaveSetup()
-        if (mode != null) stopCalls(mode) else goThere()
+        when {
+            goal == null -> goThere()
+            wasHelper -> startStoppingCalls(goal)
+            else -> stopCalls(goal)
+        }
+    }
+
+    // Shizuku
+
+    override fun setUpHelper() {
+        afterSetup = null
+        screen = Screen.HELPER
+    }
+
+    override fun allowPhone() = request(askPhone, Sims.PERMISSION)
+
+    override fun getHelper() {
+        open(Intent(Intent.ACTION_VIEW, Helper.DOWNLOAD.toUri()))
+    }
+
+    override fun openAboutPhone() {
+        open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    override fun openDeveloperOptions() {
+        open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    override fun openHelper() {
+        packageManager.getLaunchIntentForPackage(Helper.PACKAGE)?.let(::open)
+    }
+
+    override fun askHelper() = cutter.helper.ask()
+
+    // Only the calls to Jio
+
+    override fun cutChecked(works: Boolean) = store.update { copy(cutWorks = works) }
+
+    override fun tryStronger() {
+        explain = Explain.STRONGER
+    }
+
+    override fun tryCutAgain() {
+        problem = null
+        cutter.tryAgain()
+    }
+
+    override fun pointsReset() {
+        store.update { copy(closed = null) }
+        Status.refreshCalls(this)
+    }
+
+    override fun copyReport() {
+        lifecycleScope.launch { copy("${aboutPhone()}\n${withContext(Dispatchers.Default) { cutter.report() }}") }
     }
 
     /** The user has just allowed the app to press things, or that has come to an end. */
@@ -540,7 +692,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     /** What the user would have to press on the SIM page, or null when it takes more than that. */
     private fun byHand(state: State, lines: List<Line>): String? {
         if (state.quietPoint != QuietPoint.GONE || state.reconnect) return null
-        val wish = afterSetup?.let { state.copy(callsStopped = true, callMode = it) } ?: state
+        val wish = afterSetup?.let { state.copy(callsStopped = true, callMode = it.mode, keepsInternet = it.keepsInternet) }
+            ?: state
         val off = Plan.wantedOff(wish, lines.filter { it.on }.map { it.slot })
         val names = lines.filter { it.slot in off.ifEmpty { Plan.wantedOn(wish) } }.map { it.name }.inWords()
         return if (names.isEmpty()) null else "switch $names ${if (off.isEmpty()) "on" else "off"}"
@@ -548,9 +701,12 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     /** Without the permission. The app only keeps an eye on the SIMs then. */
     private fun doByHand() {
-        val mode = afterSetup
+        val goal = afterSetup
         leaveSetup()
-        if (mode != null) store.update { copy(callsStopped = true, callMode = mode) }
+        if (goal != null) {
+            take(goal)
+            store.update { copy(callsStopped = true) }
+        }
         autopilot.leaveToUser()
         Status.refreshCalls(this)
         openSimPage()
@@ -596,13 +752,18 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     override fun copyDetails() {
         val trouble = (autopilot.status.value as? Autopilot.Status.Stuck)?.trouble ?: return
         val state = store.now
-        val text = "Sanjoy ingti sleep ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
-            "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
-            "${state.callMode}, stopped ${state.callsStopped}, point ${state.quietPoint}, reconnect ${state.reconnect}, " +
+        copy(
+            "${aboutPhone()}\n${state.callMode}, stopped ${state.callsStopped}, point ${state.quietPoint}, reconnect ${state.reconnect}, " +
             "SIMs ${state.lineNames}, off ${state.simsOff}, data ${lineMonitor.sims.dataSlot()}\n" +
-            "${trouble.why} ${trouble.at}, slot ${trouble.slot}\n${trouble.page}"
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Details", text))
+            "${trouble.why} ${trouble.at}, slot ${trouble.slot}\n${trouble.page}",
+        )
     }
+
+    private fun aboutPhone() = "Sanjoy ingti sleep ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), " +
+        "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}"
+
+    private fun copy(text: String) =
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Details", text))
 
     /** Android leaves pressing call to the user, as a protection against call forwarding scams. */
     override fun dialEndOfDivert(name: String) {
@@ -654,10 +815,20 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                 "through without it.\n\nIf you use Truecaller, it stops naming callers until you " +
                 "pick it again."
 
+            Explain.CUT -> "Before the calls are cut" to
+                "While this is on, you can't make calls with Jio. Emergency calls like 112 may fail too, and SMS and " +
+                "one-time passwords may come late.\n\nWhen you let calls in again, all of that works as before."
+
+            Explain.STRONGER -> "The stronger way" to
+                "The app takes the phone's service for calls away from Android until you let calls in again or " +
+                "restart the phone. Emergency calls won't work meanwhile.\n\nOn one Galaxy this worked. Another one " +
+                "restarted by itself. If yours does that too, everything is as before afterwards, and the app won't " +
+                "try it again."
+
             null -> return
         }
         AlertDialog(
-            onDismissRequest = { explain = null },
+            onDismissRequest = ::forgetExplanation,
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             title = { Text(title, style = Type.title) },
             text = { Text(text, style = Type.body) },
@@ -666,23 +837,44 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                     onClick = {
                         val asked = explain
                         explain = null
-                        if (asked == Explain.VPN) {
-                            requestVpn()
-                        } else {
-                            startsBusy = true
-                            askForRole()
-                        }
+                        goOnAfter(asked)
                     },
                     modifier = Modifier.testTag("explain_continue"),
                 ) { Text("Continue", style = Type.strong) }
             },
             dismissButton = {
-                TextButton(onClick = { explain = null }) { Text("Not now", style = Type.strong) }
+                TextButton(onClick = ::forgetExplanation) { Text("Not now", style = Type.strong) }
             },
             containerColor = LocalPalette.current.raised,
             titleContentColor = LocalPalette.current.text,
             textContentColor = LocalPalette.current.quiet,
         )
+    }
+
+    private fun forgetExplanation() {
+        explain = null
+        afterSetup = null
+    }
+
+    private fun goOnAfter(explained: Explain?) {
+        when (explained) {
+            Explain.VPN -> requestVpn()
+            Explain.BUSY -> {
+                startsBusy = true
+                askForRole()
+            }
+            Explain.CUT -> {
+                val goal = afterSetup ?: return
+                afterSetup = null
+                store.update { copy(knowsCut = true) }
+                startStoppingCalls(goal)
+            }
+            Explain.STRONGER -> {
+                store.update { copy(stronger = true, cutWorks = null) }
+                cutter.tryAgain()
+            }
+            null -> Unit
+        }
     }
 
     private fun requestVpn() {
