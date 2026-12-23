@@ -351,7 +351,7 @@ def make_samsung_pages():
 
 def sim_tool(what, value):
     """See SimTool.java."""
-    said = sh(f"CLASSPATH={TOOLS} app_process / SimTool {what} {sims()[0][0]} {value}")
+    said = sh(f"CLASSPATH={TOOLS} app_process / SimTool {what} {subscription()} {value}")
     print(f"  SIM {what} {value}: {said}", flush=True)
 
 
@@ -1150,9 +1150,19 @@ def go_to_shizuku_and_back():
     open_app()
 
 
+def subscription():
+    """Android's number for the SIM. Only root may look it up, so it is kept for when the test is not root."""
+    global known_subscription
+    known_subscription = sims()[0][0] if sims() else known_subscription
+    return known_subscription
+
+
+known_subscription = None
+
+
 def points():
     """The access points of the SIM: name, access point, what for, kinds of network."""
-    said = sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{sims()[0][0]} "
+    said = sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{subscription()} "
               "--projection name:apn:type:network_type_bitmask:edited")
     return re.findall(r"name=(.*?), apn=(.*?), type=(.*?), network_type_bitmask=(\d+), edited=(\d+)", said)
 
@@ -1162,14 +1172,14 @@ JIO_POINTS = [("Jio 4G", "jionet", "default,supl", "0", "0"), ("JIO IMS", "ims",
 
 def reset_points():
     """What Reset to default does on the phone's page for access points."""
-    sh(f"content delete --uri {POINTS}/restore/subId/{sims()[0][0]}")
+    sh(f"content delete --uri {POINTS}/restore/subId/{subscription()}")
 
 
 def with_jio_points():
     """Access points like those of a Jio SIM: one for internet, and one that is only for calls."""
     reset_points()
     pause(3)
-    old = re.findall(r"_id=(\d+)", sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{sims()[0][0]} --projection _id"))
+    old = re.findall(r"_id=(\d+)", sh(f"content query --uri {POINTS}/sim_apn_list/filtered/subId/{subscription()} --projection _id"))
     for name, apn, kind, _, _ in JIO_POINTS:
         sh(f"content insert --uri {POINTS} --bind name:s:'{name}' --bind apn:s:{apn} --bind type:s:{kind} "
            "--bind numeric:s:310260 --bind mcc:s:310 --bind mnc:s:260 --bind protocol:s:IPV4V6 "
@@ -1362,7 +1372,8 @@ def pairing():
     shot("70_pairing_allowed")
     check("Shizuku waits for the pairing", wait_until(lambda: "Searching for pairing service" in titles(), 15), titles())
 
-    # "In the developer options, tap the words Wireless debugging ... Switch it on there and tap Pair device ..."
+    # "In the developer options, tap the words Wireless debugging ... Switch it on there, allow it for your
+    # Wi-Fi and tap Pair device with pairing code."
     open_app()
     tap("open_developer")
     pause(2)
@@ -1379,7 +1390,7 @@ def pairing():
     shot("72_code")
     check("the phone shows a code", code, screen_text())
 
-    # "Pull down the notifications and type that code into the one from Shizuku."
+    # "Leave that code on the screen, pull down the notifications, tap Enter pairing code and type it in."
     check("Shizuku has found it, although apps are cut off",
           wait_until(lambda: "Pairing service found" in titles(), 40), titles())
     sh("cmd statusbar expand-notifications")
@@ -1395,7 +1406,7 @@ def pairing():
     check("they are paired", wait_until(lambda: "Pairing successful" in titles(), 30), titles())
     sh("cmd statusbar collapse")
 
-    # "Go back to Shizuku and tap Start."
+    # "Go back to Shizuku's first page and tap Start."
     open_app()
     tap("open_helper")
     pause(2)
@@ -1803,12 +1814,13 @@ def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     serve()
-    steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission,
-             helper, pairing, keep_internet, helper_gone, cut_restart, stronger, shapes, takeover, old_divert, update,
-             pictures, crashes]
+    first = [first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
+             set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission]
+    second = [helper, pairing, keep_internet, helper_gone, cut_restart, stronger, shapes, takeover, old_divert,
+              update, pictures]
+    steps = {"first": first, "second": second}.get(os.environ.get("PART"), first + second)
     only = os.environ.get("ONLY")
-    for step in steps:
+    for step in [prepare, *steps, crashes]:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):
             step()
     failed = [r for r in results if not r[1]]
