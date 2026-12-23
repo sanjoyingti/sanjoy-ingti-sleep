@@ -792,11 +792,12 @@ def android_page():
     shot("17_not_confirmed")
     sim_tool("power", "true")
     print("  ", sims())
+    to_top()
+    tap("switch_calls")
+    check("the SIM is on, so nothing has to be pressed, and everyone can reach you",
+          wait_for(text="Everyone can reach you", timeout=40), screen_text())
+    check("payments work", payments_work())
     choose_shortcut()
-    switch_calls()
-    check("the app comes back again", until_back())
-    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=40), screen_text())
-    check("payments work again", payments_work())
 
 
 def page_log():
@@ -879,8 +880,8 @@ def samsung_page():
     shot("23_stuck")
     sh("settings delete global sim_page_stubborn")
     adb("uninstall", SIM_PAGE)
-    switch_calls()
-    check("the app comes back once more", until_back())
+    to_top()
+    tap("switch_calls")
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=40), screen_text())
 
 
