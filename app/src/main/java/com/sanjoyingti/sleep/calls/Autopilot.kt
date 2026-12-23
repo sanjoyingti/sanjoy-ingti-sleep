@@ -214,8 +214,8 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         return when (this) {
             Errand.SET_ACCESS_POINT -> "Setting up the access point…"
             Errand.RESTORE_ACCESS_POINT -> "Bringing your old access point back…"
-            Errand.SIMS_OFF -> if (state.wantsSimsOff) "Switching your SIMs off…" else "Connecting Jio anew…"
-            Errand.SIMS_ON -> if (state.wantsQuiet) "Connecting Jio anew…" else "Switching your SIMs on…"
+            Errand.SIMS_OFF -> if (state.wantsSimsOff) "Switching your SIMs off…" else "Reconnecting Jio…"
+            Errand.SIMS_ON -> if (state.wantsQuiet) "Reconnecting Jio…" else "Switching your SIMs on…"
         }
     }
 

@@ -11,6 +11,7 @@ import functools
 import http.server
 import os
 import re
+import shlex
 import shutil
 import socketserver
 import subprocess
@@ -861,7 +862,7 @@ def not_reachable(look):
               "APN protocol": "IPv4/IPv6", "MCC": "405", "MNC": "857"}
     check("the access point is right", saved == wanted, saved)
     inside()
-    check("the screen says that it is done", wait_for(text="Jio has connected anew"), screen_text())
+    check("the screen says that it is done", wait_for(text="Jio has reconnected"), screen_text())
     check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
     shot(f"32_{look}_done")
     check("a reminder says so", "Jio is not reachable for calls" in reminders(), reminders())
@@ -940,9 +941,9 @@ def the_trick():
 
     def add(name, apn, kind, **more):
         values = {"name": name, "apn": apn, "type": kind, "protocol": "IPV4V6", "roaming_protocol": "IPV4V6", **numbers, **more}
-        said = sh("content insert --uri content://telephony/carriers " + " ".join(f"--bind {k}:s:{v}" for k, v in values.items()))
+        said = sh("content insert --uri content://telephony/carriers " + " ".join("--bind " + shlex.quote(f"{k}:s:{v}") for k, v in values.items()))
         found = [row for row in everything() if row["name"] == name]
-        print(f"  added {name}: {said or 'ok'} {found}", flush=True)
+        print(f"  added {name}: {said[-300:] or 'ok'} {found}", flush=True)
         return found[0]["_id"] if found else None
 
     def select(number):

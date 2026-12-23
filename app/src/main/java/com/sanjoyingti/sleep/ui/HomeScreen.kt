@@ -338,8 +338,8 @@ private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
         !ui.callsOn -> {
             Quiet(
                 "For Jio. Its internet stays on, but calls can't get in, so callers should hear that you're not " +
-                    "reachable. The app sets everything up by itself, which takes about a minute. Meanwhile " +
-                    "you can't call with Jio, and SMS may not arrive.",
+                    "reachable. The app sets everything up by itself, which takes about a minute. While this " +
+                    "is on, you can't call with Jio, and SMS may not arrive.",
             )
             if (!ui.canPress) LinkButton("Set it up once", "set_up", actions::setUp)
         }
@@ -363,7 +363,7 @@ private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
 
         ui.isUnderWay -> Quiet(AT_WORK)
 
-        ui.callsNow == CallsNow.STOPPED -> Quiet("Until that is done, callers hear that you're busy.")
+        ui.callsNow == CallsNow.STOPPED -> Quiet("Until both steps are done, callers hear that you're busy.")
     }
 }
 
@@ -440,7 +440,7 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
             val old = ui.oldPoint.ifEmpty { "your old one" }
             "By hand: open the access points of Jio, select $old and delete Quiet."
         }
-        ui.steps.any { it is ReconnectStep && !it.done } && !atPoint -> "Restarting the phone does the same."
+        ui.steps.any { it is ReconnectStep && !it.done } && !atPoint -> "Or restart the phone, which also reconnects Jio."
         else -> null
     }
     if (problem != null) Warning(listOfNotNull(problem, hint).joinToString(" "))
@@ -469,9 +469,9 @@ private fun Step.inWords(): String = when (this) {
     }
 
     is ReconnectStep -> when {
-        done -> "Jio has connected anew"
-        underWay -> "Connecting Jio anew"
-        else -> "Jio has to connect anew"
+        done -> "Jio has reconnected"
+        underWay -> "Reconnecting Jio"
+        else -> "Jio has to reconnect"
     }
 }
 
