@@ -51,6 +51,35 @@ class Sims(private val context: Context) {
         }
     }
 
+    /** The Jio SIM, or null when none is on or the app may not look. The one for mobile data comes first. */
+    fun jio(): SubscriptionInfo? {
+        val active = active() ?: return null
+        val names = names(active)
+        return active.filter { Carriers.isJio(names.getValue(it.simSlotIndex)) }
+            .sortedByDescending { it.simSlotIndex == dataSlot() }
+            .firstOrNull()
+    }
+
+    /** Slot to everything a SIM may be called on the phone's own pages. */
+    fun labels(): Map<Int, Set<String>> {
+        val active = active().orEmpty()
+        val names = names(active)
+        return active.associate { sim ->
+            sim.simSlotIndex to setOfNotNull(
+                names[sim.simSlotIndex],
+                sim.displayName?.toString(),
+                sim.carrierName?.toString(),
+            )
+        }
+    }
+
+    /** The slot of the SIM that somebody is calling right now. */
+    @SuppressLint("MissingPermission")
+    fun ringing(): Int? = active()?.firstOrNull { sim ->
+        val state = runCatching { telephony?.createForSubscriptionId(sim.subscriptionId)?.callStateForSubscription }
+        state.getOrNull() == TelephonyManager.CALL_STATE_RINGING
+    }?.simSlotIndex
+
     companion object {
         const val PERMISSION = Manifest.permission.READ_PHONE_STATE
     }

@@ -295,8 +295,11 @@ def make_stand_in(pkg, label):
     return pack(folder)
 
 
-def make_sim_page():
-    """A copy of Samsung's SIM page, and the program that switches the virtual SIM on again. Returns both files."""
+TOOLS = "/data/local/tmp/tools.dex"
+
+
+def make_samsung_pages():
+    """Copies of Samsung's pages for SIMs and access points. Puts the tools that need root on the phone as well."""
     folder = f"{OUT}/tmp_{SIM_PAGE}"
     os.makedirs(f"{folder}/res/values", exist_ok=True)
     os.makedirs(f"{folder}/classes", exist_ok=True)
@@ -311,15 +314,29 @@ def make_sim_page():
       <action android:name="android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS"/>
       <category android:name="android.intent.category.DEFAULT"/>
     </intent-filter></activity>
+    <activity android:name=".PointListActivity" android:exported="true" android:label="Access Point Names"
+        android:launchMode="singleTask" android:theme="@android:style/Theme.DeviceDefault.Light"><intent-filter>
+      <action android:name="android.settings.APN_SETTINGS"/>
+      <category android:name="android.intent.category.DEFAULT"/>
+    </intent-filter></activity>
+    <activity android:name=".PointFormActivity" android:theme="@android:style/Theme.DeviceDefault.Light"/>
   </application>
 </manifest>""")
     bin, jar = tools()
-    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_page")
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samsung_pages")
     subprocess.run(["javac", "-nowarn", "--release", "11", "-cp", jar, "-d", f"{folder}/classes",
                     *(os.path.join(here, name) for name in sorted(os.listdir(here)))], check=True)
     classes = [os.path.join(at, name) for at, _, names in os.walk(f"{folder}/classes") for name in names]
     subprocess.run([f"{bin}/d8", "--lib", jar, "--min-api", "29", "--output", folder, *classes], check=True)
-    return pack(folder, f"{folder}/res", f"{folder}/classes.dex"), f"{folder}/classes.dex"
+    adb("push", f"{folder}/classes.dex", TOOLS)
+    sh(f"chmod 644 {TOOLS}")
+    return pack(folder, f"{folder}/res", f"{folder}/classes.dex")
+
+
+def sim_tool(what, value):
+    """See SimTool.java."""
+    said = sh(f"CLASSPATH={TOOLS} app_process / SimTool {what} {sims()[0][0]} {value}")
+    print(f"  SIM {what} {value}: {said}", flush=True)
 
 
 def install(apk):
@@ -426,6 +443,14 @@ def prepare():
     check("the app has no internet permission of its own", not wants, wants)
     awake(WHATSAPP, "com.android.chrome", "com.google.android.gms")
     sh("cmd uimode night no")
+    only = os.environ.get("ONLY")
+    if only and "set_up" not in only.split(","):
+        # A part that runs on its own finds the phone the way the parts before it would have left it.
+        for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
+            sh(f"pm grant {PKG} android.permission.{permission}")
+        sh(f"cmd role add-role-holder android.app.role.CALL_SCREENING {PKG}")
+        sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.calls.SimSwitchService; "
+           "settings put secure accessibility_enabled 1")
 
 
 @section("First look")
@@ -688,8 +713,7 @@ def reminders():
 
 @section("Switched off, on Android's own SIM page")
 def android_page():
-    _, program = make_sim_page()
-    adb("push", program, "/data/local/tmp/sim_power.dex")
+    make_samsung_pages()
     print("  SIMs:", sims())
     check("before: the SIM is on", sim_is_on())
     service = f"{PKG}/{PKG}.calls.SimSwitchService"
@@ -707,8 +731,8 @@ def android_page():
     check("what Android does not confirm is not claimed", wait_for(text="The .* SIM is still on"), screen_text())
     check("the reminder does not claim it either", "Your SIMs are switched off" not in reminders(), reminders())
     shot("17_not_confirmed")
-    sub = sims()[0][0]
-    print("  ", sh(f"CLASSPATH=/data/local/tmp/sim_power.dex app_process / SimPower {sub} true"), sims())
+    sim_tool("power", "true")
+    print("  ", sims())
     to_top()
     tap("switch_calls")
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you", timeout=40), screen_text())
@@ -729,8 +753,7 @@ def screen_is_on():
 
 @section("Switched off, on Samsung's SIM page")
 def samsung_page():
-    app, _ = make_sim_page()
-    check("the copy of Samsung's SIM page installs", "Success" in install(app))
+    check("the copy of Samsung's SIM page installs", "Success" in install(make_samsung_pages()))
     adb("logcat", "-c")
     open_app()
     to_top()
@@ -782,13 +805,195 @@ def samsung_page():
     check("the app comes back when it does not work", wait_until(lambda: in_front(f"{PKG}/.MainActivity"), 40))
     check("it says that the SIM is still on", wait_for(text="The .* SIM is still on"), screen_text())
     check("it says why", wait_for(text="did not change in time"), screen_text())
-    check("it offers to try again", wait_for("sims_again"))
+    check("it offers to try again", wait_for("try_again"))
     shot("23_stuck")
     sh("settings delete global sim_page_stubborn")
     adb("uninstall", SIM_PAGE)
     to_top()
     tap("switch_calls")
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you", timeout=40), screen_text())
+
+
+MAIN = f"{PKG}/.MainActivity"
+WAY_THERE = ["APN add", "APN save", "APN select Quiet", "SIM 1 off", "SIM 1 on"]
+WAY_BACK = ["APN select Jio 4G", "APN delete Quiet", "SIM 1 off", "SIM 1 on"]
+
+
+def pressed():
+    """What the app has pressed on the copies of Samsung's pages."""
+    return re.findall(r"SimPage *: (.*)", page_log())
+
+
+def at_work_until_done(name, seconds=120):
+    """The app's own line is on the screen for as long as it is at work."""
+    started = wait_until(says_so_on_top, 20)
+    film(name, 14)
+    done = wait_until(lambda: in_front(MAIN) and not says_so_on_top(), seconds)
+    pause(2)
+    if in_front("GrantPermissionsActivity"):
+        tap("permission_allow_button", scroll=False)
+    return started and done
+
+
+def not_reachable(look):
+    sh(f"settings put global points_look {look}")
+    adb("logcat", "-c")
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    check("it says what it does and that it is for Jio", wait_for(text="For Jio.*internet stays on"), screen_text())
+    shot(f"30_{look}_ready")
+    tap("switch_calls")
+    check("the app does its work and comes back", at_work_until_done(f"31_{look}_there"), pressed())
+    log = pressed()
+    check("every press was needed and right", [l.split(" {")[0] for l in log] == WAY_THERE, log)
+    saved = dict(re.findall(r"[{ ]([^={},]+)=((?:[^,}]|,(?! ))*)", next((l for l in log if "save" in l), "")))
+    print("  saved:", saved)
+    wanted = {"Name": "Quiet", "APN": "jionet", "MMSC": "http://quiet", "APN type": "default,supl,ims",
+              "APN protocol": "IPv4/IPv6", "MCC": "405", "MNC": "857"}
+    check("the access point is right", saved == wanted, saved)
+    inside()
+    check("the screen says that it is done", wait_for(text="Jio has connected anew"), screen_text())
+    check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
+    shot(f"32_{look}_done")
+    check("a reminder says so", "Jio is not reachable for calls" in reminders(), reminders())
+    check("the internet still works", reaches(uid("com.android.chrome")))
+
+    # The virtual phone's calls do not come in the way Jio's do, so here one still gets through.
+    rang, declined = ring(CALLER)
+    check("a call that still gets in is declined", declined and not rang, f"rang={rang} declined={declined}")
+    open_app()
+    check("the app tells about it", wait_for(text="A call to Jio still came in at"), screen_text())
+    shot(f"33_{look}_call_came_in")
+
+    adb("logcat", "-c")
+    sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {MAIN}")
+    check("from the reminder, everything is put back", at_work_until_done(f"34_{look}_back"), pressed())
+    check("every press was needed and right", pressed() == WAY_BACK, pressed())
+    inside()
+    check("the screen says everyone can reach you", wait_for(text="Everyone can reach you"), screen_text())
+    check("the reminder is gone", "Jio" not in reminders() and "SIM" not in reminders(), reminders())
+    rang, declined = ring(CALLER)
+    check("a call rings again", rang and not declined, f"rang={rang} declined={declined}")
+
+
+@section("Not reachable, on Samsung's pages of Android 16")
+def points_16():
+    check("the copies of Samsung's pages install", "Success" in install(make_samsung_pages()))
+    sim_tool("name", "Jio")
+    not_reachable(16)
+
+    # A phone that does not accept such an access point.
+    sh("settings put global points_refuse 1")
+    adb("logcat", "-c")
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("the app comes back when the phone refuses", at_work_until_done("35_refused"), pressed())
+    check("it passes on what the phone says", wait_for(text="Carrier does not allow adding APNs"), screen_text())
+    check("the SIM was left alone", not [l for l in pressed() if "SIM" in l or "select" in l], pressed())
+    to_top()
+    shot("36_refused")
+    sh("settings delete global points_refuse")
+    tap("switch_calls")
+    at_work_until_done("37_undo")
+    check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
+
+
+@section("Not reachable, on Samsung's pages of Android 15")
+def points_15():
+    install(make_samsung_pages())
+    sim_tool("name", "Jio")
+    not_reachable(15)
+    sh("settings delete global points_look")
+    adb("uninstall", SIM_PAGE)
+    open_app()
+    to_top()
+    tap("mode_busy")
+
+
+def rows(uri, columns, where=""):
+    found = sh(f"content query --uri content://telephony/carriers{uri} --projection {':'.join(columns)}"
+               + (f" --where \"{where}\"" if where else ""))
+    return [dict(zip(columns, re.findall(r"(?:^| )\w+=(.*?)(?=, \w+=|$)", line)))
+            for line in found.splitlines() if line.startswith("Row:")]
+
+
+@section("What Android itself makes of such an access point")
+def the_trick():
+    """The heart of "Not reachable", with Android's real access points and connections and without this app."""
+    make_samsung_pages()
+    columns = ["_id", "name", "apn", "type", "mmsc", "numeric", "mcc", "mnc", "protocol", "roaming_protocol", "carrier_id"]
+    sub = sims()[0][0]
+    prefer = f"/preferapn/subId/{sub}"
+    old = (rows(prefer, columns) or rows(f"/subId/{sub}", columns, "type LIKE '%default%'") or
+           rows("/current", columns, "type LIKE '%default%'"))
+    print("  selected:", old, flush=True)
+    old = old[0]
+    everything = lambda: rows("", columns, f"numeric='{old['numeric']}'")
+    print("  all:", *everything(), sep="\n    ")
+
+    sh("rm -f /data/local/tmp/calls.txt; touch /data/local/tmp/calls.txt; chmod 666 /data/local/tmp/calls.txt")
+    subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} app_process / CallsNetwork 600' "
+                      "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def told():
+        return sh("cat /data/local/tmp/calls.txt")
+
+    def connections():
+        """The number of the connection for internet and that for calls."""
+        now = {}
+        for what, how, network in re.findall(r"^(\w+) (on|lost) (\d+)", told(), re.M):
+            if how == "on":
+                now[what] = network
+            elif now.get(what) == network:
+                now.pop(what)
+        return now.get("internet"), now.get("calls")
+
+    def anew():
+        sh("cmd connectivity airplane-mode enable")
+        pause(6)
+        sh("cmd connectivity airplane-mode disable")
+        wait_until(lambda: connections()[0], 40)
+        pause(12)
+        print("  now:", connections(), flush=True)
+
+    pause(12)
+    print("  with the phone's own access point:", connections(), told().splitlines()[-6:], flush=True)
+    before = connections()
+    check("before: calls do not use the internet connection", before[0] and before[0] != before[1], before)
+
+    def add(extra=""):
+        sh("content insert --uri content://telephony/carriers --bind name:s:Quiet --bind type:s:default,supl,ims "
+           + " ".join(f"--bind {c}:s:{old[c]}" for c in ("apn", "numeric", "mcc", "mnc", "protocol", "roaming_protocol")
+                      if old.get(c) not in (None, "", "NULL")) + extra)
+
+    add(" --bind mmsc:s:http://quiet")
+    ours = [row for row in everything() if row["name"] == "Quiet"]
+    check("the new access point stands next to the old one", len(ours) == 1 and old in everything(), everything())
+    sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{ours[0]['_id']}")
+    pause(8)
+    print("  selected, not connected anew:", connections(), rows(prefer, columns), flush=True)
+    anew()
+    now = connections()
+    check("connected anew, calls are bound to the internet connection", now[0] and now[0] == now[1], now)
+
+    sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{old['_id']}")
+    sh(f"content delete --uri content://telephony/carriers/{ours[0]['_id']}")
+    anew()
+    now = connections()
+    check("put back, they are not any more", now[0] and now[0] != now[1], now)
+    check("the list is as it was", old in everything() and not [r for r in everything() if r["name"] == "Quiet"], everything())
+
+    # Why the extra detail is needed.
+    count = len(everything())
+    add()
+    print("  without the extra detail:", *everything(), sep="\n    ")
+    check("without the MMSC it would swallow the old one", len(everything()) == count and old not in everything(), everything())
+    sh("content delete --uri content://telephony/carriers/restore")
+    sh("pkill -f CallsNetwork")
+    with open(f"{OUT}/radio.txt", "w") as f:
+        f.write(adb("logcat", "-b", "radio", "-d", timeout=120))
 
 
 @section("Coming from version 1.0 with a divert")
@@ -870,6 +1075,8 @@ def pictures():
     check("the debug build installs", "Success" in install(sys.argv[2]))
     scenes = ("home both_busy contacts_ring role_lost second_profile off_not_set_up off_ready off_working off_done "
               "off_stuck off_busy_meanwhile back_working back_stuck back_not_allowed back_done sims_unknown "
+              "quiet_not_set_up quiet_ready quiet_working quiet_done quiet_others_ring quiet_call_came_in quiet_stuck "
+              "quiet_refused quiet_not_reconnected reachable_working reachable_stuck reachable_not_reconnected "
               "old_divert setup setup_second setup_restricted setup_ready").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
@@ -897,7 +1104,7 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, shapes, takeover, old_divert, pictures, crashes]
+             set_up, android_page, samsung_page, points_16, points_15, the_trick, shapes, takeover, old_divert, pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):

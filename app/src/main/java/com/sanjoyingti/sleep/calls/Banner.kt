@@ -4,29 +4,32 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.widget.TextView
 import com.sanjoyingti.sleep.R
 
 /**
- * A line at the top of the screen that says what the app is doing on the SIM page.
+ * A line at the top of the screen that says what the app is doing on the phone's settings pages.
  *
- * It also keeps the screen on. Two SIMs can take longer than the phone waits before it locks itself,
- * and on a locked phone nothing on the SIM page can be pressed.
+ * It also keeps the screen on. The work can take longer than the phone waits before it locks itself, and
+ * on a locked phone nothing on those pages can be pressed.
  *
  * To be used on the main thread.
  */
-class Banner(private val service: AccessibilityService, private val text: String) {
+class Banner(private val service: AccessibilityService) {
 
     private val windows = service.getSystemService(WindowManager::class.java)
-    private var shown: View? = null
+    private var shown: TextView? = null
 
-    fun show() {
-        if (shown != null) return
-        val line = line()
-        // Without it the SIMs are switched all the same, so it must not stand in the way.
+    /** Shows this, in place of what was there before. */
+    fun say(text: String) {
+        shown?.let {
+            it.text = text
+            return
+        }
+        val line = line().also { it.text = text }
+        // The work goes on without it just as well, so it must not stand in the way.
         if (runCatching { windows.addView(line, place()) }.isSuccess) shown = line
     }
 
@@ -36,7 +39,6 @@ class Banner(private val service: AccessibilityService, private val text: String
     }
 
     private fun line() = TextView(service).apply {
-        text = this@Banner.text
         textSize = 16f
         setTextColor(context.getColor(R.color.moonlight))
         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_stat_moon, 0, 0, 0)

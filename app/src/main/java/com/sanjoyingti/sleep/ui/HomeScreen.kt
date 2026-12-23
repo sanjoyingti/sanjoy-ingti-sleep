@@ -2,7 +2,10 @@ package com.sanjoyingti.sleep.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,9 +20,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sanjoyingti.sleep.CallMode
+import com.sanjoyingti.sleep.calls.PointStep
+import com.sanjoyingti.sleep.calls.ReconnectStep
 import com.sanjoyingti.sleep.calls.SimStep
+import com.sanjoyingti.sleep.calls.Step
 import com.sanjoyingti.sleep.calls.Trouble
 import com.sanjoyingti.sleep.calls.Why
 
@@ -37,9 +45,12 @@ enum class CallsNow {
 
     /** Declined, except for people in the contacts. */
     CONTACTS_RING,
+
+    /** Jio is set to not reachable. Any call that gets in all the same rings, and so does another SIM. */
+    MAY_RING,
     STOPPED,
 
-    /** Switched back on, but a SIM is still off. */
+    /** Wanted again, but the phone is not yet as it was before. */
     NOT_BACK,
 }
 
@@ -55,17 +66,24 @@ data class HomeUi(
     val mode: CallMode,
     /** SIM slot to name. */
     val lineNames: Map<Int, String>,
+    /** SIMs that are on, other than Jio. */
+    val others: List<String>,
     val callsNow: CallsNow,
     val seesContacts: Boolean,
     val isCallerIdApp: Boolean,
 
-    /** The app may switch SIMs by itself. */
-    val canSwitchSims: Boolean,
-    val steps: List<SimStep>,
-    /** Calls are wanted again, and the app had switched SIMs off. */
+    /** The app may press things on the phone's settings pages. */
+    val canPress: Boolean,
+    val steps: List<Step>,
+    /** Calls are wanted again, and the phone has to be put back to how it was before. */
     val comingBack: Boolean,
-    /** Why the last try to switch a SIM did not work. */
+    /** Why the last try did not work. */
     val trouble: Trouble?,
+
+    /** Name of the access point that was selected before the app's own one, if it is known. */
+    val oldPoint: String,
+    /** When somebody got through to Jio although it should not be reachable, in words. */
+    val jioCallAt: String?,
 
     /** SIMs that version 1.0 made pass their calls on, and maybe still do. */
     val oldDiverts: List<String>,
@@ -77,11 +95,12 @@ interface HomeActions {
     fun chooseApps()
     fun setCalls(on: Boolean)
     fun setMode(mode: CallMode)
-    fun setUpSwitchedOff()
+    fun setUp()
     fun allowContacts()
     fun becomeCallerIdApp()
-    fun switchSimsAgain()
+    fun tryAgain()
     fun openSimPage()
+    fun openAccessPoints()
     fun copyDetails()
     fun dialEndOfDivert(name: String)
     fun forgetOldDiverts()
@@ -111,11 +130,13 @@ fun HomeScreen(ui: HomeUi, actions: HomeActions) {
 
 private val HomeUi.appsCut: Boolean get() = appsOn && appsSettled
 
-private val HomeUi.simsUnderWay: Boolean get() = steps.any { it.underWay && !it.done }
+private val HomeUi.isUnderWay: Boolean get() = steps.any { it.underWay && !it.done }
 
 /** The SIMs matter now, but the app may not look at them. */
 private val HomeUi.simsUnknown: Boolean
-    get() = steps.isEmpty() && (comingBack || callsOn && mode == CallMode.SWITCHED_OFF)
+    get() = steps.isEmpty() && (comingBack || callsOn && mode != CallMode.BUSY)
+
+private val HomeUi.isDone: Boolean get() = steps.isNotEmpty() && steps.all { it.done }
 
 fun HomeUi.quietness(): Quietness = when {
     appsCut && callsNow == CallsNow.STOPPED -> Quietness.FULLY
@@ -136,14 +157,18 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
         if (appsCut) "Apps are cut off, and other callers hear that you're busy."
         else "Other callers hear that you're busy."
 
+    CallsNow.MAY_RING -> "Jio is set to not reachable" to
+        if (others.isEmpty()) "A call that still gets in would ring." else "Calls to ${others.inWords()} still ring."
+
     CallsNow.NOT_BACK -> when {
-        simsUnderWay -> "Switching your SIMs on" to "This can take a minute."
+        isUnderWay -> "Letting calls in again" to "This can take a minute."
         appsCut -> "Calls are not back yet" to "Finish below to get them. Apps are still cut off."
         else -> "Calls are not back yet" to "Finish below to get them."
     }
 
     CallsNow.RINGING -> when {
-        callsOn && simsUnderWay -> "Switching your SIMs off" to "This can take a minute."
+        callsOn && isUnderWay && mode == CallMode.NOT_REACHABLE -> "Making Jio not reachable" to "This can take a minute."
+        callsOn && isUnderWay -> "Switching your SIMs off" to "This can take a minute."
         appsCut && callsOn -> "Apps are cut off" to "Phone calls still ring until you finish below."
         appsCut -> "Apps are cut off" to "Phone calls still ring."
         callsOn -> "Phone calls still ring" to "Finish below to stop them."
@@ -198,17 +223,18 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
 
         when (ui.mode) {
             CallMode.BUSY -> BusyText(ui, actions)
+            CallMode.NOT_REACHABLE -> NotReachableText(ui, actions)
             CallMode.SWITCHED_OFF -> SwitchedOffText(ui, actions)
         }
         if (ui.simsUnknown) {
             Warning(
                 "The app may no longer see your SIMs, so it does not know if they are on.",
                 "Allow it again",
-                "set_up_off",
-                actions::setUpSwitchedOff,
+                "set_up",
+                actions::setUp,
             )
         }
-        if (ui.steps.isNotEmpty()) Sims(ui, actions)
+        if (ui.steps.isNotEmpty()) StepList(ui, actions)
         if (ui.problem != null) Warning(ui.problem)
     }
 }
@@ -228,30 +254,50 @@ private fun OldDivert(name: String, actions: HomeActions) {
     }
 }
 
+fun CallMode.inWords(): String = when (this) {
+    CallMode.BUSY -> "Busy"
+    CallMode.NOT_REACHABLE -> "Not reachable"
+    CallMode.SWITCHED_OFF -> "Switched off"
+}
+
 @Composable
 private fun ModeChoice(mode: CallMode, onChoose: (CallMode) -> Unit) {
     val palette = LocalPalette.current
-    val options = listOf(CallMode.BUSY to "Busy", CallMode.SWITCHED_OFF to "Switched off")
+    val options = CallMode.entries
     SingleChoiceSegmentedButtonRow(
         Modifier
             .fillMaxWidth()
+            // Large text needs two lines in some of them, and then all are to be as high as the highest.
+            .height(IntrinsicSize.Min)
             .padding(top = 8.dp),
     ) {
-        options.forEachIndexed { index, (option, label) ->
+        options.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = mode == option,
                 onClick = { onChoose(option) },
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = palette.raised,
+                    activeContainerColor = palette.line,
                     activeContentColor = palette.text,
                     activeBorderColor = palette.quiet,
                     inactiveContainerColor = palette.ground,
                     inactiveContentColor = palette.quiet,
                     inactiveBorderColor = palette.quiet,
                 ),
-                modifier = Modifier.testTag("mode_${option.name.lowercase()}"),
-            ) { Text(label, style = Type.strong) }
+                // There is no room for a tick next to three of them.
+                icon = {},
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .testTag("mode_${option.name.lowercase()}"),
+            ) {
+                Text(
+                    option.inWords(),
+                    style = Type.small,
+                    fontWeight = if (mode == option) FontWeight.SemiBold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -282,6 +328,72 @@ private fun BusyText(ui: HomeUi, actions: HomeActions) {
     }
 }
 
+private const val AT_WORK = "The app is working on the phone's settings pages. Please don't touch the screen."
+
+@Composable
+private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
+    when {
+        ui.comingBack || ui.simsUnknown -> Unit
+
+        !ui.callsOn -> {
+            Quiet(
+                "For Jio. Its internet stays on, but calls can't get in, so callers should hear that you're not " +
+                    "reachable. The app sets everything up by itself, which takes about a minute. Meanwhile " +
+                    "you can't call with Jio, and SMS may not arrive.",
+            )
+            if (!ui.canPress) LinkButton("Set it up once", "set_up", actions::setUp)
+        }
+
+        ui.isDone -> {
+            if (ui.jioCallAt == null) {
+                Quiet(
+                    "Jio's internet stays on, and people who call Jio should hear that you're not reachable. Call it " +
+                        "once from another phone to make sure. Until you turn this off, you can't call with Jio, " +
+                        "and SMS may not arrive.",
+                )
+            } else {
+                Warning(
+                    "A call to Jio still came in ${ui.jioCallAt}. The app declined it, so that caller heard that " +
+                        "you're busy. If Wi-Fi calling is on in the Phone app's settings, switch it off and call " +
+                        "again. If that does not help, this way does not work with your phone and SIM.",
+                )
+            }
+            OtherCalls(ui, actions)
+        }
+
+        ui.isUnderWay -> Quiet(AT_WORK)
+
+        ui.callsNow == CallsNow.STOPPED -> Quiet("Until that is done, callers hear that you're busy.")
+    }
+}
+
+/** What happens to calls that are not for Jio, or get in all the same. */
+@Composable
+private fun OtherCalls(ui: HomeUi, actions: HomeActions) {
+    val others = ui.others.inWords()
+    when {
+        !ui.isCallerIdApp -> Warning(
+            if (others.isEmpty()) "A call that still gets in would ring." else "Calls to $others still ring.",
+            "Let the app decline them",
+            "fix_role",
+            actions::becomeCallerIdApp,
+        )
+
+        !ui.seesContacts -> Warning(
+            "Calls from people in your contacts can still ring. Android only lets this app decline them if it " +
+                "may see your contacts.",
+            "Allow contacts",
+            "fix_contacts",
+            actions::allowContacts,
+        )
+
+        others.isNotEmpty() -> Quiet(
+            "People who call $others hear that you're busy.",
+            Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
 @Composable
 private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
     when {
@@ -293,49 +405,73 @@ private fun SwitchedOffText(ui: HomeUi, actions: HomeActions) {
                 "The app switches $sims off by itself, and callers hear that the phone is switched off. " +
                     "Wi-Fi keeps working, without flight mode. Meanwhile you can't make calls or get SMS.",
             )
-            if (!ui.canSwitchSims) LinkButton("Set it up once", "set_up_off", actions::setUpSwitchedOff)
+            if (!ui.canPress) LinkButton("Set it up once", "set_up", actions::setUp)
         }
 
-        ui.steps.all { it.done } -> Quiet(
+        ui.isDone -> Quiet(
             "Callers hear that the phone is switched off. Wi-Fi keeps working. You can't make calls or " +
                 "get SMS until you turn this off.",
         )
 
-        ui.simsUnderWay -> Quiet("The app presses the switches on the SIM page. Please don't touch the screen.")
+        ui.isUnderWay -> Quiet(AT_WORK)
 
         ui.callsNow == CallsNow.STOPPED -> Quiet("Until every SIM is off, callers hear that you're busy.")
     }
 }
 
-/** Every SIM on its way off or on, and what to do when one is left. */
+/** Everything on the way to what the user wants, and what to do when the app gets stuck. */
 @Composable
-private fun Sims(ui: HomeUi, actions: HomeActions) {
-    for (step in ui.steps) {
-        StepRow(step.line.slot + 1, step.inWords(), detail = null, done = step.done, underWay = step.underWay)
+private fun StepList(ui: HomeUi, actions: HomeActions) {
+    ui.steps.forEachIndexed { index, step ->
+        StepRow(index + 1, step.inWords(), detail = null, done = step.done, underWay = step.underWay)
     }
-    if (ui.simsUnderWay || ui.steps.all { it.done }) return
+    if (ui.isUnderWay || ui.isDone) return
 
-    if (!ui.canSwitchSims) {
-        Warning("The app may no longer switch SIMs by itself. Allow it again, or do it by hand on the SIM page.")
-    } else if (ui.trouble != null) {
-        Warning(ui.trouble.inWords(ui.lineNames, ui.comingBack))
+    // The access point comes first, so as long as that is not done, it is what the app is stuck at.
+    val atPoint = ui.steps.firstOrNull { !it.done } is PointStep
+    val problem = when {
+        !ui.canPress -> "The app may no longer press things on the phone's settings pages. Allow it again, or do it by hand."
+        ui.trouble != null -> ui.trouble.inWords(ui.lineNames, ui.comingBack)
+        else -> null
     }
+    val hint = when {
+        problem == null -> null
+        atPoint && ui.comingBack -> {
+            val old = ui.oldPoint.ifEmpty { "your old one" }
+            "By hand: open the access points of Jio, select $old and delete Quiet."
+        }
+        ui.steps.any { it is ReconnectStep && !it.done } && !atPoint -> "Restarting the phone does the same."
+        else -> null
+    }
+    if (problem != null) Warning(listOfNotNull(problem, hint).joinToString(" "))
     Actions {
-        if (ui.canSwitchSims) MainButton("Try again", "sims_again", onClick = actions::switchSimsAgain)
-        else MainButton("Allow it", "set_up_off", onClick = actions::setUpSwitchedOff)
-        LinkButton("Open SIM page", "open_sims", actions::openSimPage)
-        if (ui.canSwitchSims && !ui.trouble?.page.isNullOrEmpty()) {
+        if (ui.canPress) MainButton("Try again", "try_again", onClick = actions::tryAgain)
+        else MainButton("Allow it", "set_up", onClick = actions::setUp)
+        if (atPoint) LinkButton("Open access points", "open_points", actions::openAccessPoints)
+        else LinkButton("Open SIM page", "open_sims", actions::openSimPage)
+        if (ui.canPress && !ui.trouble?.page.isNullOrEmpty()) {
             LinkButton("Copy details", "copy_details", actions::copyDetails)
         }
     }
 }
 
-private fun SimStep.inWords(): String {
-    val sim = "the ${line.name} SIM"
-    return when {
+private fun Step.inWords(): String = when (this) {
+    is SimStep -> when {
         done -> "The ${line.name} SIM is ${if (turnOn) "on" else "off"}"
-        underWay -> "Switching $sim ${if (turnOn) "on" else "off"}"
+        underWay -> "Switching the ${line.name} SIM ${if (turnOn) "on" else "off"}"
         else -> "The ${line.name} SIM is still ${if (turnOn) "off" else "on"}"
+    }
+
+    is PointStep -> when {
+        done -> if (use) "Jio has the access point Quiet" else "Jio has its old access point back"
+        underWay -> if (use) "Setting up the access point Quiet" else "Bringing the old access point back"
+        else -> if (use) "The access point is not set up yet" else "The old access point is not back yet"
+    }
+
+    is ReconnectStep -> when {
+        done -> "Jio has connected anew"
+        underWay -> "Connecting Jio anew"
+        else -> "Jio has to connect anew"
     }
 }
 
@@ -356,6 +492,11 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
 
         Why.NO_SWITCH -> "The app did not find the switch of $sim on the SIM page."
         Why.NO_CHANGE -> "The switch was pressed, but $sim did not change in time."
+        Why.NO_JIO -> "The app does not see a Jio SIM that is on."
+        Why.NO_LIST -> "The phone's page for access points did not open."
+        Why.OTHER_SIM -> "The app did not find Jio's access points on the phone's page."
+        Why.STUCK -> "The app got stuck on the phone's page for access points."
+        Why.REFUSED -> "The phone did not accept the access point. It says: $at"
     }
 }
 

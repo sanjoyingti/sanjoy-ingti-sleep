@@ -11,7 +11,7 @@ object Carriers {
             ?: "SIM ${slot + 1}"
     }
 
-    /** Whether a text on the SIM page is the name of this SIM. */
+    /** Whether a text on one of the phone's pages is the name of this SIM. */
     fun same(text: String, name: String): Boolean {
         val shown = text.trim()
         return shown.equals(name, ignoreCase = true) || known(shown).let { it != null && it == known(name) }

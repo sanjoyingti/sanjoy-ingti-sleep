@@ -22,13 +22,16 @@ class SummaryTest {
         callsOn = switch,
         mode = CallMode.BUSY,
         lineNames = emptyMap(),
+        others = emptyList(),
         callsNow = now,
         seesContacts = true,
         isCallerIdApp = true,
-        canSwitchSims = true,
+        canPress = true,
         steps = emptyList(),
         comingBack = false,
         trouble = null,
+        oldPoint = "",
+        jioCallAt = null,
         oldDiverts = emptyList(),
         problem = null,
     )
@@ -61,7 +64,8 @@ class SummaryTest {
 
     @Test
     fun `while SIMs are being switched it does not claim to be done`() {
-        val steps = Steps.switchingOff(listOf(Line(0, "Jio", on = true)), underWay = true)
+        val state = State(callsStopped = true, callMode = CallMode.SWITCHED_OFF)
+        val steps = Steps.of(state, listOf(Line(0, "Jio", on = true)), underWay = true)
         val ui = ui(apps = true, switch = true, now = CallsNow.RINGING).copy(mode = CallMode.SWITCHED_OFF, steps = steps)
         assertEquals("Switching your SIMs off", ui.summary().first)
         assertEquals("Calls are not back yet", ui.copy(callsNow = CallsNow.NOT_BACK, steps = emptyList()).summary().first)

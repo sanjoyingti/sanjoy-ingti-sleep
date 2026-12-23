@@ -7,7 +7,28 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** What a caller hears while phone calls are stopped. */
-enum class CallMode { BUSY, SWITCHED_OFF }
+enum class CallMode {
+    /** Every call is declined. */
+    BUSY,
+
+    /** The Jio SIM stays on for the internet, but cannot be reached for calls. */
+    NOT_REACHABLE,
+
+    /** Every SIM is off. */
+    SWITCHED_OFF,
+}
+
+/** Where the app's own access point stands, see [com.sanjoyingti.sleep.calls.AccessPoint.QUIET]. */
+enum class QuietPoint {
+    /** The phone's list is as it was before. */
+    GONE,
+
+    /** It may be on the list. */
+    TOUCHED,
+
+    /** It is the one the Jio SIM is to go by. */
+    SELECTED,
+}
 
 data class State(
     /** Apps are cut off from the internet. */
@@ -28,12 +49,23 @@ data class State(
     /** Names of the SIMs seen so far, so a SIM that is off can still be named. */
     val lineNames: Map<Int, String> = emptyMap(),
 
+    val quietPoint: QuietPoint = QuietPoint.GONE,
+    /** Name of the access point that was selected before. */
+    val oldPoint: String = "",
+    /** Another access point was selected, and the SIM goes by the one before until it connects anew. */
+    val reconnect: Boolean = false,
+    /** When somebody last got through to the Jio SIM although it should not be reachable, or 0. */
+    val jioCallAt: Long = 0,
+
     /** SIMs that version 1.0 made pass their calls on, which the network does until told to stop. */
     val oldDiverts: Set<Int> = emptySet(),
 
     val askedNotifications: Boolean = false,
 ) {
     val wantsSimsOff: Boolean get() = callsStopped && callMode == CallMode.SWITCHED_OFF
+    val wantsQuiet: Boolean get() = callsStopped && callMode == CallMode.NOT_REACHABLE
+    val isQuiet: Boolean
+        get() = wantsQuiet && quietPoint == QuietPoint.SELECTED && !reconnect && simsOff.isEmpty()
 }
 
 class Store(context: Context) {
@@ -72,6 +104,11 @@ class Store(context: Context) {
                 val slot = entry.substringBefore(':').toIntOrNull() ?: return@mapNotNull null
                 slot to entry.substringAfter(':')
             }.toMap(),
+        quietPoint = QuietPoint.entries.firstOrNull { it.name == prefs.getString("quietPoint", null) }
+            ?: QuietPoint.GONE,
+        oldPoint = prefs.getString("oldPoint", null).orEmpty(),
+        reconnect = prefs.getBoolean("reconnect", false),
+        jioCallAt = prefs.getLong("jioCallAt", 0),
         oldDiverts = slots("oldDiverts").toSet(),
         askedNotifications = prefs.getBoolean("askedNotifications", false),
     )
@@ -85,6 +122,10 @@ class Store(context: Context) {
         putString("offByPage", s.offByPage.joinToString(","))
         putInt("dataSlot", s.dataSlot ?: -1)
         putStringSet("lineNames", s.lineNames.map { (slot, name) -> "$slot:$name" }.toSet())
+        putString("quietPoint", s.quietPoint.name)
+        putString("oldPoint", s.oldPoint)
+        putBoolean("reconnect", s.reconnect)
+        putLong("jioCallAt", s.jioCallAt)
         putString("oldDiverts", s.oldDiverts.joinToString(","))
         putBoolean("askedNotifications", s.askedNotifications)
     }

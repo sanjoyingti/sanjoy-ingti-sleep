@@ -13,6 +13,9 @@ class StartupReceiver : BroadcastReceiver() {
             intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         if (!expected) return
 
+        // A restart connects the SIMs anew.
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) context.store.update { copy(reconnect = false) }
+
         CutoffService.resume(context)
         Status.refreshCalls(context)
     }

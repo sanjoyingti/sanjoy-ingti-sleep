@@ -1,0 +1,226 @@
+package com.sanjoyingti.sleep.calls
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import com.sanjoyingti.sleep.QuietPoint
+import com.sanjoyingti.sleep.store
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Opens the phone's settings pages. Android only lets an app do that while it is on the screen itself. */
+interface Pages {
+    fun openSimPage()
+
+    /** @param subscription Android's number for the SIM in this slot. */
+    fun openAccessPoints(slot: Int, subscription: Int)
+}
+
+/**
+ * Gets the phone to where the user wants it by pressing its own settings pages: the switches of the SIMs
+ * and the access points of the Jio SIM. [Plan] says what comes next.
+ */
+class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
+
+    sealed interface Status {
+        data object Idle : Status
+        data class Working(val errand: Errand?) : Status
+        data class Stuck(val trouble: Trouble) : Status
+    }
+
+    private val sims = Sims(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+
+    private val _status = MutableStateFlow<Status>(Status.Idle)
+    val status: StateFlow<Status> = _status
+
+    /** The app's own screen while it is in front, or null. */
+    val pages = MutableStateFlow<Pages?>(null)
+
+    val isNeeded: Boolean get() = Plan.next(context.store.now, sims.slotsOn().orEmpty()) != null
+
+    /** Starts over if it is already at work, because then the user has changed their mind. */
+    fun start() {
+        job?.cancel()
+        _status.value = Status.Working(null)
+        job = scope.launch {
+            val trouble = work()
+            if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}\n${trouble.page}")
+            _status.value = trouble?.let(Status::Stuck) ?: Status.Idle
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        _status.value = Status.Idle
+    }
+
+    private suspend fun work(): Trouble? {
+        var banner: Banner? = null
+        var last: Errand? = null
+        try {
+            while (true) {
+                val errand = Plan.next(context.store.now, sims.slotsOn().orEmpty()) ?: return null
+                // Done, and still to be done: that would go on for ever.
+                if (errand == last) return Trouble(null, Why.NO_CHANGE, "")
+                last = errand
+                _status.value = Status.Working(errand)
+
+                val service = withTimeoutOrNull(SERVICE_PATIENCE) { SimSwitchService.connected.filterNotNull().first() }
+                    ?: return Trouble(null, Why.NO_SERVICE, "")
+                if (banner == null) banner = Banner(service)
+                withContext(Dispatchers.Main) { banner.say(errand.inWords()) }
+
+                val trouble = run(errand)
+                SimSwitchService.connected.value?.comeBack()
+                if (trouble != null) return trouble
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) { banner?.hide() }
+        }
+    }
+
+    private suspend fun run(errand: Errand): Trouble? = when (errand) {
+        Errand.SIMS_OFF -> switchOff()
+        Errand.SIMS_ON -> switchOn()
+        Errand.SET_ACCESS_POINT -> onAccessPoints { use(AccessPoint.QUIET) }.also { trouble ->
+            // Selected is not enough: until the SIM connects anew, calls go on coming in the old way.
+            if (trouble == null) context.store.update { copy(quietPoint = QuietPoint.SELECTED, reconnect = true, jioCallAt = 0) }
+        }
+        Errand.RESTORE_ACCESS_POINT -> onAccessPoints { drop(AccessPoint.QUIET, context.store.now.oldPoint) }.also { trouble ->
+            if (trouble == null) context.store.update {
+                copy(quietPoint = QuietPoint.GONE, oldPoint = "", reconnect = reconnect || quietPoint == QuietPoint.SELECTED)
+            }
+        }
+    }
+
+    private suspend fun open(page: Pages.() -> Unit): Boolean {
+        val screen = withTimeoutOrNull(SCREEN_PATIENCE) { pages.filterNotNull().first() } ?: return false
+        withContext(Dispatchers.Main) { screen.page() }
+        return true
+    }
+
+    // The SIM page
+
+    private suspend fun switchOff(): Trouble? {
+        val order = toSwitchOff()
+        // Written down before the first press, so the SIMs can be switched on again whatever happens.
+        context.store.update {
+            copy(
+                simsOff = (order.reversed() + simsOff).distinct(),
+                dataSlot = if (simsOff.isEmpty()) sims.dataSlot() else dataSlot,
+            )
+        }
+        if (order.isNotEmpty() && !open(Pages::openSimPage)) return Trouble(null, Why.NO_PAGE, "")
+        val presser = SimPresser(this)
+        for (slot in order) presser.press(slot, on = false, context.store.now.lineNames)?.let { return it }
+        context.store.update { copy(reconnect = false) }
+        return null
+    }
+
+    private fun toSwitchOff(): List<Int> {
+        val all = Steps.orderOff(sims.slotsOn().orEmpty(), sims.dataSlot())
+        if (context.store.now.wantsSimsOff) return all
+        // Only Jio has to connect anew, and if it is off it will do so anyway.
+        val jio = sims.jio()?.simSlotIndex ?: return emptyList()
+        // But if the SIM for mobile data goes off while the other one is on, Android gives that job to the
+        // other one and does not give it back. So then both go off for a moment.
+        return if (jio == sims.dataSlot()) all else listOf(jio)
+    }
+
+    private suspend fun switchOn(): Trouble? {
+        if (!open(Pages::openSimPage)) return Trouble(null, Why.NO_PAGE, "")
+        val presser = SimPresser(this)
+        for (slot in context.store.now.simsOff) {
+            presser.press(slot, on = true, context.store.now.lineNames)?.let { return it }
+            context.store.update { copy(simsOff = simsOff - slot) }
+        }
+        return null
+    }
+
+    override fun isOn(slot: Int): Boolean? = sims.slotsOn()?.contains(slot)
+
+    override fun pageSays(slot: Int, on: Boolean) = context.store.update {
+        copy(offByPage = if (on) offByPage - slot else offByPage + slot)
+    }
+
+    override fun simPage(): SimPage? = SimSwitchService.connected.value?.let { service ->
+        service.pieces().takeIf { it.isNotEmpty() }?.let { SimPage(it, service.pixels(SWITCH_REACH)) }
+    }
+
+    // The pages for access points
+
+    private suspend fun onAccessPoints(what: suspend AccessPointPresser.() -> Trouble?): Trouble? {
+        val jio = sims.jio() ?: return Trouble(null, Why.NO_JIO, "")
+        val slot = jio.simSlotIndex
+        if (!open { openAccessPoints(slot, jio.subscriptionId) }) return Trouble(slot, Why.NO_LIST, "")
+        val network = listOf(AccessPoint.MCC to jio.mccString, AccessPoint.MNC to jio.mncString)
+            .mapNotNull { (field, number) -> number?.let { field to it } }.toMap()
+        val trouble = AccessPointPresser(this, slot, sims.labels(), network).what()
+        if (trouble == null) {
+            // Otherwise the list would be the first thing to see when the phone's settings are opened again.
+            goBack()
+            withTimeoutOrNull(CLOSES_WITHIN) { while (accessPointPage() != null) delay(100) }
+        }
+        return trouble
+    }
+
+    override fun accessPointPage(): AccessPointPage? = SimSwitchService.connected.value?.let { service ->
+        service.pieces().takeIf { it.isNotEmpty() }?.let { AccessPointPage(it, service.pixels(LINE_REACH)) }
+    }
+
+    override fun touching(selected: String) = context.store.update {
+        copy(
+            quietPoint = if (quietPoint == QuietPoint.GONE) QuietPoint.TOUCHED else quietPoint,
+            oldPoint = selected.takeUnless { it.isEmpty() || it == AccessPoint.QUIET.name } ?: oldPoint,
+        )
+    }
+
+    override fun selecting() = context.store.update { copy(reconnect = true) }
+
+    // Both
+
+    override fun now(): Long = SystemClock.uptimeMillis()
+
+    override suspend fun pause(millis: Long) = delay(millis)
+
+    override fun goBack() {
+        SimSwitchService.connected.value?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+    }
+
+    private fun Errand.inWords(): String {
+        val state = context.store.now
+        return when (this) {
+            Errand.SET_ACCESS_POINT -> "Setting up the access point…"
+            Errand.RESTORE_ACCESS_POINT -> "Bringing your old access point back…"
+            Errand.SIMS_OFF -> if (state.wantsSimsOff) "Switching your SIMs off…" else "Connecting Jio anew…"
+            Errand.SIMS_ON -> if (state.wantsQuiet) "Connecting Jio anew…" else "Switching your SIMs on…"
+        }
+    }
+
+    private companion object {
+        const val TAG = "Autopilot"
+        const val SERVICE_PATIENCE = 10_000L
+        const val SCREEN_PATIENCE = 10_000L
+        const val CLOSES_WITHIN = 2_000L
+
+        /** How far a switch may be above or below the name of its SIM, in dp. */
+        const val SWITCH_REACH = 44
+
+        /** The same for things in one line of the list of access points, whose rows are lower. */
+        const val LINE_REACH = 28
+    }
+}

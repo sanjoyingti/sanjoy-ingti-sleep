@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.sanjoyingti.sleep.apps.CutoffService
+import com.sanjoyingti.sleep.calls.Plan
 import com.sanjoyingti.sleep.calls.Sims
 
 /** The quiet reminders in the notification shade while something is switched on. */
@@ -52,13 +53,23 @@ object Status {
                 // Null means the app may not look, so nothing is claimed then.
                 if (Sims(context).slotsOn()?.isEmpty() == true) {
                     base(context, "Your SIMs are switched off", "No calls and no SMS until you switch them on again.")
-                        .addAction(Notification.Action.Builder(null, "Switch them on", simsOn(context)).build())
+                        .addAction(Notification.Action.Builder(null, "Switch them on", callsBack(context)).build())
                 } else {
                     base(context, "Stop phone calls is on", "A SIM is still on. Open the app to finish.")
                 }
 
-            state.simsOff.isNotEmpty() ->
+            state.isQuiet ->
+                base(context, "Jio is not reachable for calls", "Its internet stays on. SMS may not arrive.")
+                    .addAction(Notification.Action.Builder(null, "Let calls in", callsBack(context)).build())
+
+            state.wantsQuiet ->
+                base(context, "Stop phone calls is on", "Open the app to finish.")
+
+            Plan.isComingBack(state) -> if (state.quietPoint == QuietPoint.GONE && !state.reconnect) {
                 base(context, "A SIM is still switched off", "Open the app to switch it on again.")
+            } else {
+                base(context, "Calls to Jio can't come in yet", "Open the app to finish.")
+            }
 
             state.callsStopped ->
                 base(context, "Phone calls are stopped", "Callers hear that you're busy.")
@@ -94,8 +105,8 @@ object Status {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** The SIM switches are pressed on the screen, so this one has to go through the app itself. */
-    private fun simsOn(context: Context): PendingIntent = PendingIntent.getActivity(
+    /** This is done by pressing things on the screen, so it has to go through the app itself. */
+    private fun callsBack(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
         1,
         Intent(context, MainActivity::class.java)

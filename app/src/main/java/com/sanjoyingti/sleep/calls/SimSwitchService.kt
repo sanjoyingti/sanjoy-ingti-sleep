@@ -8,19 +8,24 @@ import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import com.sanjoyingti.sleep.MainActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The hands of [SimSwitcher]: sees the phone's SIM page and presses switches on it. Android gives
- * apps no other way to switch a SIM off.
+ * The eyes and hands of [Autopilot] on the phone's pages for SIMs and access points. Android gives apps no
+ * other way to change anything there.
  *
- * It does nothing by itself. The screen is only read while [SimSwitcher] asks for [page].
+ * It does nothing by itself. The screen is only read while [Autopilot] asks for [pieces].
+ *
+ * Its name stays, whatever else it learns to press: Android would take one with another name for a new
+ * service, and the user would have to allow it again.
  */
 class SimSwitchService : AccessibilityService() {
 
@@ -46,31 +51,32 @@ class SimSwitchService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    /** What the SIM page shows now, or null while it is not on the screen. */
-    fun page(): SimPage? {
+    /** Everything on the phone's settings pages now, the topmost window first. Empty while none is on the screen. */
+    fun pieces(): List<Piece> {
         // Android hands out what it remembers of a page, and misses changes: a switch could look greyed
         // out long after it is not. So every look starts afresh.
         val forgets = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         if (forgets) clearCache()
 
-        val roots = runCatching { windows }.getOrNull().orEmpty()
+        val pieces = mutableListOf<Piece>()
+
+        /** @param row the row to press that this is a part of. */
+        fun collect(node: AccessibilityNodeInfo, window: Int, row: Int) {
+            if (pieces.size >= MOST_PIECES || !forgets && !node.refresh()) return
+            val here = if (node.isClickable) pieces.size else row
+            pieces += piece(node, window, here)
+            for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it, window, here) }
+        }
+
+        runCatching { windows }.getOrNull().orEmpty()
             .sortedByDescending { it.layer }
             .mapNotNull { it.root }
             .filter { it.packageName?.toString() in PAGES }
-        if (roots.isEmpty()) return null
-
-        val pieces = mutableListOf<Piece>()
-        val waiting = ArrayDeque(roots)
-        while (waiting.isNotEmpty() && pieces.size < MOST_PIECES) {
-            val node = waiting.removeFirst()
-            if (!forgets && !node.refresh()) continue
-            pieces += piece(node)
-            for (i in 0 until node.childCount) node.getChild(i)?.let(waiting::addLast)
-        }
-        return SimPage(pieces, rowReach = (ROW_REACH_DP * resources.displayMetrics.density).toInt())
+            .forEachIndexed { window, root -> collect(root, window, row = -1) }
+        return pieces
     }
 
-    private fun piece(node: AccessibilityNodeInfo): Piece {
+    private fun piece(node: AccessibilityNodeInfo, window: Int, row: Int): Piece {
         val place = Rect().also(node::getBoundsInScreen)
         return Piece(
             id = node.viewIdResourceName,
@@ -80,9 +86,38 @@ class SimSwitchService : AccessibilityService() {
             enabled = node.isEnabled,
             top = place.top,
             bottom = place.bottom,
-        ) { asFinger ->
-            if (asFinger || !node.isClickable) touch(place) else node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            press = { asFinger ->
+                if (asFinger || !node.isClickable) touch(place) else node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            },
+            label = node.contentDescription?.toString()?.takeIf(String::isNotBlank),
+            selected = node.isSelected,
+            clickable = node.isClickable,
+            editable = node.isEditable,
+            goesDown = AccessibilityAction.ACTION_SCROLL_FORWARD in node.actionList,
+            goesUp = AccessibilityAction.ACTION_SCROLL_BACKWARD in node.actionList,
+            window = window,
+            row = row,
+            left = place.left,
+            right = place.right,
+            hands = NodeHands(node, place),
+        )
+    }
+
+    private inner class NodeHands(private val node: AccessibilityNodeInfo, private val place: Rect) : Hands {
+
+        override fun pressRow(): Boolean {
+            val row = generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: return touch(place)
+            return row.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         }
+
+        override fun write(text: String): Boolean = node.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) },
+        )
+
+        override fun scroll(down: Boolean): Boolean = node.performAction(
+            if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,
+        )
     }
 
     // Android 16 also knows "partly on", which no SIM switch uses.
@@ -95,7 +130,9 @@ class SimSwitchService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(tap).build(), null, null)
     }
 
-    /** Closes the SIM page and shows this app again. */
+    fun pixels(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
+
+    /** Shows this app again, in place of the settings page. */
     fun comeBack() {
         startActivity(
             Intent(this, MainActivity::class.java)
@@ -104,11 +141,10 @@ class SimSwitchService : AccessibilityService() {
     }
 
     companion object {
-        /** The apps the SIM page belongs to: Samsung's call settings, and Android's own settings. */
+        /** The apps those pages belong to: Samsung's call settings, and Android's own settings. */
         val PAGES = setOf("com.samsung.android.app.telephonyui", "com.android.settings")
 
         private const val MOST_PIECES = 800
-        private const val ROW_REACH_DP = 44
 
         private val _connected = MutableStateFlow<SimSwitchService?>(null)
 

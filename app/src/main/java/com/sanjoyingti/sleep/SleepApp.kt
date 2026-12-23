@@ -2,20 +2,20 @@ package com.sanjoyingti.sleep
 
 import android.app.Application
 import android.content.Context
-import com.sanjoyingti.sleep.calls.SimSwitcher
+import com.sanjoyingti.sleep.calls.Autopilot
 
 class SleepApp : Application() {
 
     lateinit var store: Store
         private set
 
-    lateinit var simSwitcher: SimSwitcher
+    lateinit var autopilot: Autopilot
         private set
 
     override fun onCreate() {
         super.onCreate()
         store = Store(this)
-        simSwitcher = SimSwitcher(this)
+        autopilot = Autopilot(this)
         Status.createChannel(this)
     }
 }
@@ -24,5 +24,5 @@ class SleepApp : Application() {
 val Context.store: Store
     get() = (applicationContext as SleepApp).store
 
-val Context.simSwitcher: SimSwitcher
-    get() = (applicationContext as SleepApp).simSwitcher
+val Context.autopilot: Autopilot
+    get() = (applicationContext as SleepApp).autopilot

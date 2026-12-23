@@ -2,25 +2,6 @@ package com.sanjoyingti.sleep.calls
 
 import kotlin.math.abs
 
-/** One thing on a page of another app, as Android describes it to an accessibility service. */
-class Piece(
-    val id: String?,
-    val text: String?,
-    val isSwitch: Boolean,
-    val checked: Boolean,
-    val enabled: Boolean,
-    val top: Int,
-    val bottom: Int,
-    val press: Press = Press { false },
-) {
-    val middle: Int get() = (top + bottom) / 2
-}
-
-/** Presses a [Piece], either the way a screen reader does or like a finger. */
-fun interface Press {
-    fun now(asFinger: Boolean): Boolean
-}
-
 /**
  * The phone's SIM page. Finds the switch of each SIM on it, and nothing else: the same page has
  * switches for mobile data and backup calling, which must never be touched.
@@ -67,16 +48,8 @@ class SimPage(private val pieces: List<Piece>, private val rowReach: Int) {
         return if (switches.size == names.size) switches.getOrNull(place) else switches.getOrNull(slot)
     }
 
-    /** The page in words, to find out why it was not understood. Digits are left out: some are phone numbers. */
-    fun describe(): String = pieces.joinToString("\n") { piece ->
-        listOfNotNull(
-            "${piece.top}-${piece.bottom}",
-            piece.id,
-            piece.text?.replace(Regex("\\d"), "#")?.replace('\n', ' ')?.take(60)?.let { "\"$it\"" },
-            if (piece.isSwitch) (if (piece.checked) "ON" else "OFF") else null,
-            "greyed out".takeUnless { piece.enabled },
-        ).joinToString(" ")
-    }
+    /** The page in words, to find out why it was not understood. */
+    fun describe(): String = pieces.inWords()
 
     companion object {
         /** Android's own name for the button that agrees in a question. Samsung uses it too. */

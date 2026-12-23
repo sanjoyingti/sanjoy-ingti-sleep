@@ -1,10 +1,6 @@
 package com.sanjoyingti.sleep.calls
 
-/** The phone, as far as switching a SIM goes. The tests put a pretend phone here. */
-interface SimPhone {
-    fun now(): Long
-    suspend fun pause(millis: Long)
-
+interface SimPhone : Phone {
     /** Whether this SIM is on as far as Android and [pageSays] tell. Null when the app may not look. */
     fun isOn(slot: Int): Boolean?
 
@@ -12,29 +8,8 @@ interface SimPhone {
     fun pageSays(slot: Int, on: Boolean)
 
     /** What the SIM page shows, or null while it is not on the screen. */
-    fun page(): SimPage?
-
-    /** Presses the phone's back button. */
-    fun goBack()
+    fun simPage(): SimPage?
 }
-
-/** Why a SIM could not be switched. */
-enum class Why {
-    /** Android has not started the accessibility service. */
-    NO_SERVICE,
-
-    /** The SIM page did not come up. */
-    NO_PAGE,
-
-    /** The page is there, but the switch of the SIM was not found on it. */
-    NO_SWITCH,
-
-    /** The switch was pressed, and the SIM stayed as it was. */
-    NO_CHANGE,
-}
-
-/** @property page what was on the SIM page, to find out why it did not work. */
-data class Trouble(val slot: Int?, val why: Why, val page: String)
 
 /** Presses the switch of one SIM and says yes to the question that follows. */
 class SimPresser(private val phone: SimPhone) {
@@ -59,7 +34,7 @@ class SimPresser(private val phone: SimPhone) {
             if (!on && phone.isOn(slot) == false) return null
 
             val now = phone.now()
-            val page = phone.page()
+            val page = phone.simPage()
             val yes = page?.yesButton
             val switch = page?.switchOf(slot, names)
             if (page != null) last = page.describe()

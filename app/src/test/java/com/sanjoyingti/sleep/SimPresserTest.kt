@@ -76,7 +76,7 @@ private class PretendGalaxy(
         otherQuestion = false
     }
 
-    override fun page(): SimPage? {
+    override fun simPage(): SimPage? {
         if (clock < opensAfter) return null
         val pieces = mutableListOf<Piece>()
         if (question != null || otherQuestion) {

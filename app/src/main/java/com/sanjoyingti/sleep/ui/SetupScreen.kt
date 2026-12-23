@@ -13,10 +13,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.sanjoyingti.sleep.CallMode
 
-/** What Android asks for once, so the app can switch the SIMs off by itself. */
+/** What Android asks for once, so the app can do by itself what callers are to hear. */
 @Composable
 fun SetupScreen(
+    mode: CallMode,
     seesPhone: Boolean,
     canPress: Boolean,
     /** The user has been to the accessibility page and came back without switching it on. */
@@ -33,7 +35,7 @@ fun SetupScreen(
             .background(palette.ground)
             .statusBarsPadding(),
     ) {
-        ScreenTitle("Set up \"Switched off\"", onBack)
+        ScreenTitle(if (mode == CallMode.BUSY) "Set up" else "Set up \"${mode.inWords()}\"", onBack)
         Column(
             Modifier
                 .fillMaxSize()
@@ -53,9 +55,9 @@ fun SetupScreen(
                 2,
                 title = "Accessibility",
                 detail = if (canPress) null
-                else "The app needs this to press the SIM switches for you. Tap Installed apps, then Sanjoy " +
-                    "ingti sleep, and switch it on. The app uses it for nothing else, and it has no " +
-                    "internet access.",
+                else "The app needs this to press things on the phone's settings pages for you. Tap Installed " +
+                    "apps, then Sanjoy ingti sleep, and switch it on. The app uses it for nothing else, and it " +
+                    "has no internet access.",
                 done = canPress,
             ) {
                 // One thing at a time: the first step comes first.

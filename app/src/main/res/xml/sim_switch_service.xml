@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     flagReportViewIds is needed to tell the SIM switches from the others on the page. The service
-    asks for no events except from the SIM page, and reads the screen only while the app is
-    switching SIMs.
+    asks for no events except from the phone's settings, and reads the screen only while the app is
+    changing something there.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
