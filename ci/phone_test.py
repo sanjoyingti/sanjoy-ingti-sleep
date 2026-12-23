@@ -964,14 +964,23 @@ def the_trick():
         return now.get("internet"), now.get("calls")
 
     def anew(what):
-        """The SIM connects anew. Here by flight mode, because the virtual SIM does not really go off."""
+        """
+        The SIM connects anew. Here by flight mode, because the virtual SIM does not really go off.
+
+        Returns the names of the access points that Android has used, and whether calls are bound to the
+        internet connection.
+        """
         sh("cmd connectivity airplane-mode enable")
         pause(6)
+        since = sh("date '+%m-%d %H:%M:%S.000'")
         sh("cmd connectivity airplane-mode disable")
         wait_until(lambda: connections()[0], 60)
         pause(15)
-        print(f"  {what}: internet and calls are on", connections(), flush=True)
-        return connections()
+        radio = adb("logcat", "-b", "radio", "-d", "-T", since, timeout=120)
+        used = set(re.findall(r"Creating data network on WWAN with \[DataProfile=\[ApnSetting\] (.*?), \d+,", radio))
+        internet, calls = connections()
+        print(f"  {what}: used {used}, internet and calls are on", (internet, calls), flush=True)
+        return used, bool(internet) and internet == calls
 
     # The virtual phone's own access point is for everything. A Jio SIM has one for internet and one for calls.
     jio = add("Jio 4G", "jionet", "default,supl,ia")
@@ -985,24 +994,26 @@ def the_trick():
     subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} app_process / CallsNetwork 900' "
                       "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pause(5)
+    # The virtual phone's network turns the connection for calls down. What counts is what Android asks for.
+    normal = ({"Jio 4G", "Jio calls"}, False)
     before = anew("the way it is with Jio")
-    check("before: calls have a connection of their own", before[0] and before[1] and before[0] != before[1], (before, told()[-600:]))
+    check("before: calls get a connection of their own", before == normal, (before, told()[-600:]))
 
-    quiet = add("Quiet", "jionet", "default,supl,ims", mmsc="http://quiet")
+    quiet = add("Quiet", "jionet", "default,supl,ims", mmsc="quiet")
     check("the new access point stands next to the old one",
           quiet and {jio, calls, quiet} == {row["_id"] for row in everything()}, everything())
     select(quiet)
     pause(12)
     print("  selected, but not connected anew: internet and calls are on", connections(), flush=True)
     now = anew("connected anew")
-    check("connected anew, calls are bound to the internet connection", now[0] and now[0] == now[1], (now, told()[-600:]))
+    check("connected anew, calls are bound to the internet connection", now == ({"Quiet"}, True), (now, told()[-600:]))
 
     select(jio)
-    used = [anew(f"put back, but Quiet is still on the list, try {i}") for i in (1, 2, 3)]
-    print("  so a leftover would", "get in the way" if any(i == c for i, c in used) else "not get in the way here", flush=True)
+    tries = [anew(f"put back, but Quiet is still on the list, try {i}")[0] for i in (1, 2, 3)]
+    check("a leftover would get in the way of calls now and then, so it has to go", any("Quiet" in used for used in tries), tries)
     sh(f"content delete --uri content://telephony/carriers/{quiet}")
     now = anew("deleted")
-    check("deleted, calls have a connection of their own again", now[0] and now[1] and now[0] != now[1], (now, told()[-600:]))
+    check("deleted, calls get a connection of their own again", now == normal, (now, told()[-600:]))
     check("the list is as it was", {jio, calls} == {row["_id"] for row in everything()}, everything())
 
     # Why the extra detail is needed.
