@@ -969,8 +969,9 @@ def update():
     check("the version before installs", "Success" in install(os.environ.get("OLD_APK") or sys.argv[1]))
     for permission in ("READ_PHONE_STATE", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{permission}")
-    allow_accessibility()
     open_app()
+    pause(5)  # Android needs a moment to notice that the new app has such a service.
+    allow_accessibility()
     runs = lambda: "label=Sanjoy" in sh("dumpsys accessibility | grep -A6 'Bound services'")
     check("Android runs its accessibility service", wait_until(runs, 30), sh("dumpsys accessibility | grep -A6 'Bound services'"))
     sh("input keyevent HOME")
