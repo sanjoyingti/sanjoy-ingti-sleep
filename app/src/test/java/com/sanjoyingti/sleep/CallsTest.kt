@@ -233,6 +233,21 @@ class SimPageTest {
     }
 
     @Test
+    fun `with one of the two switches missing, the other one does not pass for it`() {
+        val second = switch(905)
+        fun check(page: SimPage) {
+            assertNull(page.switchOf(0, names))
+            assertNull(page.switchOf(0, mapOf(0 to "Jio")))
+        }
+        check(SimPage(listOf(simName("SIM 1", 560), simName("SIM 2", 850), second), rowReach = 116))
+        check(SimPage(listOf(simName("SIM 2", 850), text("airtel", 920), second), rowReach = 116))
+        assertNull(SimPage(listOf(simName("Home", 850), second), rowReach = 116).switchOf(0, names))
+        val page = SimPage(listOf(simName("Home", 850), text("airtel", 920), second), rowReach = 116)
+        assertNull(page.switchOf(0, names))
+        assertSame(second, page.switchOf(1, names))
+    }
+
+    @Test
     fun `a SIM without a switch next to it is never mixed up with another switch`() {
         val page = SimPage(
             listOf(simName("SIM 1", 560), simName("SIM 2", 850), text("Data switching", 2420), switch(2415)),

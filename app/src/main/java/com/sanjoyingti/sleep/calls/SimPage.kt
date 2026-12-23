@@ -15,37 +15,55 @@ class SimPage(private val pieces: List<Piece>, private val rowReach: Int) {
     val yesButton: Piece?
         get() = pieces.firstOrNull { it.id == YES_BUTTON && it.enabled }
 
+    /** A SIM on the page: its name, everything that is written next to its switch, and the switch. */
+    private class Row(val title: Piece, val words: List<String>, val switch: Piece)
+
     /**
-     * The switches of the SIMs from top to bottom, which is the order of the SIM slots.
+     * The SIMs from top to bottom, which is the order of the SIM slots.
      *
      * Samsung marks the name of each SIM on the page. Elsewhere the SIMs are found by their names, or
      * by "SIM 1" and "SIM 2".
      */
-    fun simSwitches(names: Collection<String>): List<Piece> {
-        val marked = pieces.filter { it.id?.endsWith(SAMSUNG_SIM_NAME) == true }
-        val titles = marked.ifEmpty {
-            pieces.filter { !it.isSwitch && it.text != null && isSim(it.text, names) }
-        }
+    private fun rows(names: Collection<String>): List<Row> {
+        val texts = pieces.filter { !it.isSwitch && it.text != null }
         val switches = pieces.filter { it.isSwitch }
-        return titles.sortedBy { it.middle }
-            .mapNotNull { title ->
-                switches.minByOrNull { abs(it.middle - title.middle) }
-                    ?.takeIf { abs(it.middle - title.middle) <= rowReach }
-            }
-            .distinct()
+        val marked = texts.filter { it.id?.endsWith(SAMSUNG_SIM_NAME) == true }
+        val titles = marked.ifEmpty { texts.filter { isSim(it.text!!, names) } }
+        return titles.sortedBy { it.middle }.mapNotNull { title ->
+            val switch = switches.minByOrNull { it.distanceTo(title) }?.takeIf { it.distanceTo(title) <= rowReach }
+            switch?.let { Row(title, texts.filter { text -> text.distanceTo(it) <= rowReach }.map { text -> text.text!! }, it) }
+        }.distinctBy { it.switch }
     }
+
+    private fun Piece.distanceTo(other: Piece): Int = abs(middle - other.middle)
+
+    fun simSwitches(names: Collection<String>): List<Piece> = rows(names).map { it.switch }
 
     private fun isSim(text: String, names: Collection<String>): Boolean =
         NUMBERED.matches(text.trim()) || names.any { Carriers.same(text, it) }
 
     /**
      * @param names slot to name of every SIM the phone has.
-     * @return the switch of the SIM in this slot, or null when it cannot be told for sure.
+     * @return the switch of the SIM in this slot, or null when it cannot be told for sure. While a page
+     * comes up, parts of it can be missing, and then the switch of the other SIM must not pass for this one.
      */
     fun switchOf(slot: Int, names: Map<Int, String>): Piece? {
-        val switches = simSwitches(names.values)
-        val place = names.keys.sorted().indexOf(slot)
-        return if (switches.size == names.size) switches.getOrNull(place) else switches.getOrNull(slot)
+        val rows = rows(names.values)
+        // "SIM 1" and "SIM 2" leave no doubt.
+        val numbers = rows.map { NUMBERED.matchEntire(it.title.text!!.trim())?.groupValues?.get(1)?.toInt() }
+        if (numbers.any { it != null }) return rows.getOrNull(numbers.indexOf(slot + 1))?.switch
+
+        // Neither does the name of the network, unless both SIMs have the same.
+        val name = names[slot]
+        val named = rows.filter { row -> name != null && row.words.any { Carriers.same(it, name) } }
+        if (named.size == 1) return named.single().switch
+
+        // What is left is the order, if the page shows as many SIMs as there have to be.
+        return when (rows.size) {
+            names.size -> rows.getOrNull(names.keys.sorted().indexOf(slot))
+            SLOTS -> rows.getOrNull(slot)
+            else -> null
+        }?.switch
     }
 
     /** The page in words, to find out why it was not understood. */
@@ -57,6 +75,8 @@ class SimPage(private val pieces: List<Piece>, private val rowReach: Int) {
 
         private const val SAMSUNG_SIM_NAME = ":id/simName"
 
-        private val NUMBERED = Regex("SIM ?[12]", RegexOption.IGNORE_CASE)
+        private val NUMBERED = Regex("SIM ?([12])", RegexOption.IGNORE_CASE)
+
+        private const val SLOTS = 2
     }
 }

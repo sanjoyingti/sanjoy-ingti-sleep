@@ -27,6 +27,7 @@ class SimPresser(private val phone: SimPhone) {
         var shownSince = start
         var foundSwitch = false
         var last = ""
+        var lastLook: List<Any?>? = null
 
         while (true) {
             // Going off, Android's word is enough. Coming back, the switch is looked at as well: a SIM
@@ -40,8 +41,13 @@ class SimPresser(private val phone: SimPhone) {
             if (page != null) last = page.describe()
             if (switch != null) foundSwitch = true
 
+            // While a page comes up or goes, a look at it can be wrong. So it takes two that agree.
+            val look = page?.let { listOf(yes != null, switch?.top, switch?.checked, switch?.enabled) }
+            val isSure = look != null && look == lastLook
+            lastLook = look
+
             // While a question is open or the switch is greyed out, it may still jump.
-            val settled = switch?.takeIf { it.enabled && yes == null }?.checked
+            val settled = if (isSure) switch?.takeIf { it.enabled && yes == null }?.checked else shown
             if (settled != shown) {
                 shown = settled
                 shownSince = now
@@ -51,6 +57,8 @@ class SimPresser(private val phone: SimPhone) {
 
             val since = now - pressedAt
             when {
+                !isSure -> Unit
+
                 // Asked before this SIM was touched, so it is about something else. Never agree to that.
                 yes != null && presses == 0 -> if (since > CLOSE_AFTER) {
                     phone.goBack()

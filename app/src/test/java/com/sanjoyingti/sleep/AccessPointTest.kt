@@ -15,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** How the pages of a Galaxy S25 Ultra differ between versions of Android. */
 private enum class Look { ANDROID_15, ANDROID_16 }
@@ -51,6 +52,10 @@ private class PretendPages(
     private val knowsNetwork: Boolean = true,
     /** A page only reacts to a finger, not to the way a screen reader presses. */
     private val wantsFinger: Boolean = false,
+    /** Something is in the way of fingers. */
+    private val stopsFinger: Boolean = false,
+    /** Now and then a look at the page misses parts of it, or all of it. */
+    private val flicker: Random? = null,
     /** Android mixes entries that differ in nothing but name and type. */
     private val mixes: Boolean = true,
     val jio: MutableList<Entry> = mutableListOf(jioEntry(on = true)),
@@ -137,19 +142,21 @@ private class PretendPages(
             form != null -> drawForm(window, form!!)
             else -> drawList(window)
         }
-        return AccessPointPage(pieces.toList(), reach = 80)
+        if (flicker == null || flicker.nextInt(3) > 0) return AccessPointPage(pieces.toList(), reach = 80)
+        val left = pieces.filter { flicker.nextInt(3) > 0 }
+        return if (left.isEmpty() || flicker.nextInt(5) == 0) null else AccessPointPage(left, reach = 80)
     }
 
     private fun add(
         text: String? = null, label: String? = null, id: String? = null, window: Int, row: Int = 0, y: Int, x: Int = 80,
         width: Int = 600, isSwitch: Boolean = false, checked: Boolean = false, enabled: Boolean = true, selected: Boolean = false,
-        editable: Boolean = false, below: Boolean = false, above: Boolean = false, scroll: (Boolean) -> Unit = {}, press: (() -> Unit)? = null,
+        editable: Boolean = false, isPicture: Boolean = false, below: Boolean = false, above: Boolean = false, scroll: (Boolean) -> Unit = {}, press: (() -> Unit)? = null,
     ) {
         val act = press ?: {}
         pieces += Piece(
             id, text, isSwitch, checked, enabled, y, y + 60,
-            press = Press { asFinger -> if (asFinger || !wantsFinger) act(); true },
-            label = label, selected = selected, clickable = press != null && row == 0, editable = editable,
+            press = Press { asFinger -> if (if (asFinger) !stopsFinger else !wantsFinger) act(); true },
+            label = label, selected = selected, clickable = press != null && row == 0 && !isPicture, editable = editable,
             goesDown = below, goesUp = above, window = window, row = if (row == 0) ++rows else row, left = x, right = x + width,
             hands = object : Hands {
                 override fun pressRow(): Boolean { if (!wantsFinger) act(); return true }
@@ -191,7 +198,7 @@ private class PretendPages(
             val y = 520 + 240 * i
             val select = { later { if (list === airtel) wrong += "selected on Airtel"; list.forEach { it.on = it === entry }; history += "select ${entry.name}" } }
             val open = { later { form = entry.fields.toMutableMap(); editing = entry; top = 0 } }
-            add(window = window, y = y + 15, x = 80, width = 90, isSwitch = true, checked = entry.on, press = select)
+            add(window = window, y = y + 15, x = 80, width = 90, isSwitch = true, checked = entry.on, isPicture = look == Look.ANDROID_16, press = select)
             add(entry.name, window = window, y = y - 15, x = 240, press = if (look == Look.ANDROID_16) select else open)
             add(entry.fields["APN"], window = window, y = y + 45, x = 240)
             if (look == Look.ANDROID_16) add(label = "Settings".takeIf { icons }, window = window, y = y + 15, x = 1200, width = 130, press = open)
@@ -393,6 +400,7 @@ class AccessPointPresserTest {
             PretendPages(look, slowness = 2_200, opensAfter = 9_000),
             PretendPages(look, slowness = 50),
             PretendPages(look, wantsFinger = true),
+            PretendPages(look, stopsFinger = true),
             PretendPages(look, icons = false),
         )) {
             assertNull(phone.use())
@@ -516,6 +524,21 @@ class AccessPointPresserTest {
     }
 
     @Test
+    fun `looks that miss parts of the page do not lead to anything wrong`() {
+        for (look in Look.entries) for (seed in 1..150) {
+            val other = PretendPages.Entry(mutableMapOf("Name" to "Mine", "APN" to "mine"))
+            val phone = PretendPages(look, flicker = Random(seed), jio = mutableListOf(PretendPages.jioEntry(on = true), other))
+            assertNull("$look $seed", phone.use())
+            assertQuietIsRight(phone)
+            assertEquals("$look $seed", 3, phone.jio.size)
+            assertNull("$look $seed", phone.drop())
+            assertEquals("$look $seed", listOf(PretendPages.jioEntry(on = true), other), phone.jio)
+            assertFalse("$look $seed", "reset" in phone.history)
+            assertEquals("$look $seed", emptyList<String>(), phone.wrong)
+        }
+    }
+
+    @Test
     fun `lists that only pretend to scroll and forms without rows do not stop it`() {
         for (look in Look.entries) for (phone in listOf(
             PretendPages(look, pretendsToScroll = true),
@@ -542,7 +565,23 @@ class AccessPointPresserTest {
             assertEquals(16, phone.jio.size)
             assertNull(phone.use())
             assertEquals(16, phone.jio.size)
+            assertNull(phone.drop())
+            assertEquals(15, phone.jio.size)
+            assertEquals(listOf("Jio 4G"), phone.on())
+            assertEquals(emptyList<String>(), phone.wrong)
         }
+    }
+
+    @Test
+    fun `an entry that is not known is not selected`() {
+        val others = mutableListOf(
+            PretendPages.quiet(on = true),
+            PretendPages.Entry(mutableMapOf("Name" to "Mine", "APN" to "mine")),
+        )
+        val phone = PretendPages(jio = others)
+        assertEquals(Why.OTHER_SIM, phone.drop()?.why)
+        assertEquals(listOf("Quiet"), phone.on())
+        assertFalse("reset" in phone.history)
     }
 
     @Test

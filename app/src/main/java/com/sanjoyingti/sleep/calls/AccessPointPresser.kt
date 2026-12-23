@@ -1,6 +1,5 @@
 package com.sanjoyingti.sleep.calls
 
-import com.sanjoyingti.sleep.calls.AccessPoint.Companion.JIO_INTERNET
 import com.sanjoyingti.sleep.calls.AccessPoint.Companion.NAME
 
 interface AccessPointPhone : Phone {
@@ -50,6 +49,9 @@ class AccessPointPresser(
 
     private var now = 0L
 
+    /** How often the page was looked at so far. */
+    private var looks = 0
+
     /** Fields that were seen with the right value. */
     private val right = mutableSetOf<String>()
 
@@ -66,10 +68,20 @@ class AccessPointPresser(
 
     private val listSearch = Search(times = 1)
     private val listSearchAfterSaving = Search(times = 1)
+    private val goneSearch = Search(times = 2)
+    private val oldSearch = Search(times = 2)
     private val formSearch = Search(times = 2)
 
-    /** Since when the list has been there without any sign of the right SIM. */
-    private var strangeSince: Long? = null
+    /** Since when something has been so, and the look at which it was so for the last time. */
+    private class Spell(val since: Long, var last: Int)
+
+    private val spells = mutableMapOf<String, Spell>()
+
+    /** This app's own entry is still the selected one. */
+    private var needsOld = false
+
+    /** There are entries other than this app's own. */
+    private var sawOthers = false
 
     /** When the entry was deleted, or the list reset. */
     private var removedAt = LONG_AGO
@@ -86,6 +98,7 @@ class AccessPointPresser(
         onForm(page, point) ?: onList(page) { entries ->
             val ours = entries.firstOrNull { it.name == point.name }
             when {
+                ours == null && !lasts("not there", LOADS_WITHIN) -> Next.Wait
                 ours == null && isSaved -> when {
                     now - savedAt < SHOWS_UP_WITHIN -> Next.Wait
                     else -> listSearchAfterSaving.goOn(page) ?: Next.Stop(Why.STUCK, "save")
@@ -111,21 +124,30 @@ class AccessPointPresser(
         (if (cannotDelete) onForm(page, AccessPoint.HARMLESS) else onFormToDelete(page, point)) ?: onList(page) { entries ->
             val ours = entries.firstOrNull { it.name == point.name }
             val others = entries.filter { it.name != point.name }
+            if (ours != null && ours.isOn) needsOld = true
+            if (others.any { it.isOn }) needsOld = false
             when {
                 now - removedAt < SETTLES_WITHIN -> Next.Wait
-                // It has swallowed the phone's own entry. That one comes back when the list is reset, and
-                // since there are no others, nothing is lost by that.
-                others.isEmpty() -> page.menu?.let { press("menu of the list", it) { wantsReset = true } } ?: Next.Wait
-                others.none { it.isOn } -> {
-                    val old = others.firstOrNull { it.name == before }
-                        ?: others.firstOrNull { it.mentions(JIO_INTERNET) }
-                        ?: others.first()
-                    press("select ${old.name}", old.button) { phone.selecting() }
-                }
+                needsOld -> selectOld(page, others, before)
                 ours != null && !isSaved -> press("open ${point.name}", ours.opener)
-                else -> Next.Done
+                others.any { it.isOn } -> if (ours == null) goneSearch.goOn(page) ?: Next.Done else Next.Done
+                else -> goneSearch.goOn(page) ?: selectOld(page, others, before)
             }
         }
+    }
+
+    /** Selects the entry that was selected before, or if that is gone, another one of Jio's. */
+    private fun selectOld(page: AccessPointPage, others: List<AccessPointPage.Entry>, before: String): Next {
+        val old = others.firstOrNull { it.name == before }
+            ?: oldSearch.goOn(page)?.let { return it }
+            ?: others.firstOrNull { it.mentions("jio") }
+        if (old != null) return press("select ${old.name}", old.button) { phone.selecting() }
+        if (sawOthers) return Next.Stop(Why.STUCK, "select $before")
+
+        // The phone's own entry has been swallowed. It comes back when the list is reset, and since there
+        // are no others, nothing is lost by that.
+        val menu = page.menu?.takeIf { lasts("only this one", SETTLES_WITHIN) } ?: return Next.Wait
+        return press("menu of the list", menu) { wantsReset = true }
     }
 
     /** Fills in the form and saves it. Null while neither the form nor anything that belongs to it is there. */
@@ -189,6 +211,7 @@ class AccessPointPresser(
             if (timesRemoved < 2) {
                 page.delete?.let { return remove("delete", it) }
                 page.menu?.let { return press("menu of the form", it) }
+                if (!lasts("no way to delete", SETTLES_WITHIN)) return Next.Wait
             }
             cannotDelete = true
             return Next.Wait
@@ -199,6 +222,7 @@ class AccessPointPresser(
         page.reset?.takeIf { wantsReset }?.let { return remove("reset", it) }
         page.delete?.let { return remove("delete", it) }
         if (!page.isFormMenu) return null
+        if (!lasts("menu without delete", LOADS_WITHIN)) return Next.Wait
         cannotDelete = true
         return back("the menu")
     }
@@ -214,13 +238,13 @@ class AccessPointPresser(
         if (selected == null) {
             val others = entries.filter { it.name != AccessPoint.QUIET.name }
             if (others.isNotEmpty() && others.none { it.mentions("jio") }) {
-                val since = strangeSince ?: now.also { strangeSince = it }
-                if (now - since > SHOWS_UP_WITHIN) return Next.Stop(Why.OTHER_SIM, "")
+                if (lasts("strange list", SHOWS_UP_WITHIN)) return Next.Stop(Why.OTHER_SIM, "")
                 // It may have been left further down.
                 return page.above?.let { listSearch.scroll(page, it, down = false) } ?: Next.Wait
             }
             selected = entries.firstOrNull { it.isOn }?.name.orEmpty()
         }
+        if (entries.any { it.name != AccessPoint.QUIET.name }) sawOthers = true
         return then(entries)
     }
 
@@ -239,9 +263,10 @@ class AccessPointPresser(
     private fun press(name: String, piece: Piece, first: () -> Unit = {}) = Next.Act(name) { asFinger ->
         first()
         when {
-            asFinger -> piece.press.now(asFinger = true)
-            piece.clickable || piece.isSwitch -> piece.press.now(asFinger = false)
-            else -> piece.hands.pressRow()
+            piece.clickable -> piece.press.now(asFinger)
+            // Only a picture, and the row around it is what reacts.
+            piece.isSwitch -> if (asFinger) piece.hands.pressRow() else piece.press.now(asFinger = true)
+            else -> if (asFinger) piece.press.now(asFinger = true) else piece.hands.pressRow()
         }
     }
 
@@ -268,7 +293,11 @@ class AccessPointPresser(
                 return turn(page)
             }
             val list = if (goingUp) page.above else page.below
-            return if (list != null) scroll(page, list, down = !goingUp) else turn(page)
+            return when {
+                list != null -> scroll(page, list, down = !goingUp)
+                lasts("end of ${hashCode()}", LOADS_WITHIN) -> turn(page)
+                else -> Next.Wait
+            }
         }
 
         private fun turn(page: AccessPointPage): Next? {
@@ -285,9 +314,19 @@ class AccessPointPresser(
         fun scroll(page: AccessPointPage, list: Piece, down: Boolean) =
             Next.Act("scroll ${if (down) "down" else "up"} from ${page.position}") {
                 before = page.position
-                scrolledAt = now
-                list.hands.scroll(down)
+                // When the phone says no, there is no need to wait and see.
+                scrolledAt = if (list.hands.scroll(down)) now else LONG_AGO
             }
+    }
+
+    /**
+     * Whether this has been so for that long, at every single look. While a page comes up, parts of it can
+     * be missing, so it is not enough to see once that something is not there.
+     */
+    private fun lasts(what: String, millis: Long): Boolean {
+        val spell = spells[what]?.takeIf { it.last >= looks - 1 } ?: Spell(now, looks).also { spells[what] = it }
+        spell.last = looks
+        return now - spell.since >= millis
     }
 
     private fun back(from: String) = Next.Act("back from $from") { phone.goBack() }
@@ -299,21 +338,31 @@ class AccessPointPresser(
         var name = ""
         var times = 0
         var last = ""
+        var lastDue: String? = null
 
         while (true) {
             now = phone.now()
             val page = phone.accessPointPage()
             // A page that has just come up is still sliding in.
             if (page != null) last = page.describe() else actedAt = now
+            looks++
 
-            when (val move = page?.let(next) ?: Next.Wait) {
-                Next.Wait -> Unit
-                Next.Done -> return null
-                is Next.Stop -> return Trouble(slot, move.why, last, move.at)
-                is Next.Act -> {
+            val move = page?.let(next) ?: Next.Wait
+            val due = when (move) {
+                Next.Wait -> null
+                Next.Done -> "done"
+                is Next.Stop -> "stop ${move.why} ${move.at}"
+                is Next.Act -> move.name
+            }
+            // While a page comes up or goes, a look at it can be wrong. So it takes two that agree.
+            val isSure = due != null && due == lastDue
+            lastDue = due
+
+            when {
+                move is Next.Act -> {
                     knownAt = now
                     val again = move.name == name
-                    if (now - actedAt > (if (again) REACTS_WITHIN else CALMS_DOWN_WITHIN)) {
+                    if (isSure && now - actedAt > (if (again) REACTS_WITHIN else CALMS_DOWN_WITHIN)) {
                         times = if (again) times + 1 else 1
                         if (times > MOST_TRIES) return Trouble(slot, Why.STUCK, last, move.name)
                         name = move.name
@@ -321,6 +370,9 @@ class AccessPointPresser(
                         move.act(times % 2 == 0)
                     }
                 }
+                !isSure -> Unit
+                move is Next.Done -> return null
+                move is Next.Stop -> return Trouble(slot, move.why, last, move.at)
             }
 
             when {
@@ -343,6 +395,7 @@ class AccessPointPresser(
         const val REACTS_WITHIN = 4_000L
         const val MOST_TRIES = 4
 
+        const val LOADS_WITHIN = 1_000L
         const val SCROLLS_WITHIN = 3_000L
         const val SETTLES_WITHIN = 2_500L
         const val SHOWS_UP_WITHIN = 8_000L

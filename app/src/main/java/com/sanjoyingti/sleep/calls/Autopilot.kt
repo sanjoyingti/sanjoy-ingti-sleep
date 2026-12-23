@@ -94,6 +94,8 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
                 val trouble = run(errand)
                 SimSwitchService.connected.value?.comeBack()
+                // The next page must not be mistaken for this one while it is on its way out.
+                untilGone()
                 if (trouble != null) return trouble
             }
         } finally {
@@ -113,6 +115,10 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
                 copy(quietPoint = QuietPoint.GONE, oldPoint = "", reconnect = reconnect || quietPoint == QuietPoint.SELECTED)
             }
         }
+    }
+
+    private suspend fun untilGone() = withTimeoutOrNull(CLOSES_WITHIN) {
+        while (SimSwitchService.connected.value?.pieces()?.isNotEmpty() == true) delay(100)
     }
 
     private suspend fun open(page: Pages.() -> Unit): Boolean {
@@ -181,7 +187,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         if (trouble == null) {
             // Otherwise the list would be the first thing to see when the phone's settings are opened again.
             goBack()
-            withTimeoutOrNull(CLOSES_WITHIN) { while (accessPointPage() != null) delay(100) }
+            untilGone()
         }
         return trouble
     }
@@ -225,7 +231,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         const val TAG = "Autopilot"
         const val SERVICE_PATIENCE = 10_000L
         const val SCREEN_PATIENCE = 10_000L
-        const val CLOSES_WITHIN = 2_000L
+        const val CLOSES_WITHIN = 3_000L
 
         /** How far a switch may be above or below the name of its SIM, in dp. */
         const val SWITCH_REACH = 44

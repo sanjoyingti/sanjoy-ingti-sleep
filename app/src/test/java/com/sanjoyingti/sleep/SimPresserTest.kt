@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /**
  * A pretend Galaxy S25 Ultra with a Jio and an Airtel SIM. Its SIM page behaves like the real one: a
@@ -34,6 +35,10 @@ private class PretendGalaxy(
     private val listsWrongly: Boolean = false,
     /** How long a SIM needs after its switch went on until Android lists it. */
     private val readyAfter: Long = 0,
+    /** Now and then a look at the page misses parts of it, or all of it. */
+    private val flicker: Random? = null,
+    /** What is written below the names of the SIMs. */
+    private val networks: List<String>? = null,
 ) : SimPhone {
 
     private var clock = 0L
@@ -93,7 +98,8 @@ private class PretendGalaxy(
         for (slot in 0..1) {
             val top = 560 + 290 * slot
             val id = "com.samsung.android.app.telephonyui:id/simName".takeIf { marksNames }
-            pieces += Piece(id, "$title ${slot + 1}", false, false, true, top, top + 60)
+            pieces += Piece(id, if (networks == null) "$title ${slot + 1}" else "Nickname", false, false, true, top, top + 60)
+            networks?.let { pieces += Piece(null, it[slot], false, false, true, top + 70, top + 120) }
             pieces += Piece(
                 "android:id/switch_widget", null, true, on.getValue(slot), changing == null || !greysOut, top + 50, top + 120,
                 hand { if (question == null) { question = slot; questions++ } },
@@ -101,7 +107,9 @@ private class PretendGalaxy(
         }
         pieces += Piece(null, "Data switching and backup calling", false, false, true, 2420, 2480)
         pieces += Piece("android:id/switch_widget", null, true, dataSwitching, true, 2415, 2485, hand { dataSwitching = !dataSwitching })
-        return SimPage(pieces, rowReach = 116)
+        if (flicker == null || flicker.nextInt(3) > 0) return SimPage(pieces, rowReach = 116)
+        val left = pieces.filter { flicker.nextInt(3) > 0 }
+        return if (left.isEmpty()) null else SimPage(left, rowReach = 116)
     }
 
     private fun button(id: String, action: () -> Unit) = Piece(id, "x", false, false, true, 2000, 2080, hand(action))
@@ -223,6 +231,17 @@ class SimPresserTest {
         assertNull(phone.switch(on = false, 1, 0))
         assertEquals(listOf("SIM 2 off", "SIM 1 off"), phone.history)
         assertFalse(phone.dataSwitching)
+    }
+
+    @Test
+    fun `looks that miss parts of the page do not switch the wrong SIM`() {
+        for (seed in 1..150) for (networks in listOf(null, listOf("Jio True5G", "airtel"))) {
+            val phone = PretendGalaxy(flicker = Random(seed), listsWrongly = true, networks = networks)
+            assertNull("$seed $networks", phone.switch(on = false, 1, 0))
+            assertNull("$seed $networks", phone.switch(on = true, 0, 1))
+            assertEquals("$seed $networks", listOf("SIM 2 off", "SIM 1 off", "SIM 1 on", "SIM 2 on"), phone.history)
+            assertFalse("$seed $networks", phone.dataSwitching)
+        }
     }
 
     @Test
