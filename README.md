@@ -40,27 +40,29 @@ There are two ways to get there: switching the SIM off, or cutting only the call
 
 ### Switching the SIM off
 
-The app switches the SIMs off for you: it opens the phone's SIM page, presses the switch of each SIM, says yes to the question and
-comes back. It switches them on again the same way. The app checks with Android that each SIM really went off.
-If one did not, it says so and does not claim that calls are stopped.
+The app switches the SIMs off for you: it opens the phone's SIM page, presses the switch of each SIM,
+says yes to the question and comes back. It switches them on again the same way. The app checks with
+Android that each SIM really went off. If one did not, it says so and does not claim that calls are
+stopped.
 
-With *Not reachable* only the Jio SIM goes off. The other SIM takes over the mobile internet, and calls to it are
-declined. Whether a caller hears "not reachable" or "switched off" is up to Jio.
+With *Not reachable* only the Jio SIM goes off. The other SIM takes over the mobile internet, and calls
+to it are declined. Whether a caller hears "not reachable" or "switched off" is up to Jio.
 
-The first SIM that comes on while all are off gets the job of the mobile data SIM. So before Jio comes back, the
-other SIM goes off for a moment, and Jio has its job again afterwards.
+The first SIM that comes on while all are off gets the job of the mobile data SIM. So before Jio comes
+back, the other SIM goes off for a moment, and Jio has its job again afterwards.
 
-For this the app needs the accessibility permission, because Android gives apps no other way to press these
-switches. It reads the screen only while it is at work on the phone's SIM
-page (and on the one for access points, to clean up after version 1.2), and presses nothing else. The pages
-have to be in English. If you would rather not allow it, press the switch on the SIM page yourself. The app
-opens the page and keeps track.
+For this the app needs the accessibility permission, because Android gives apps no other way to press
+these switches. It reads the screen only while it is at work on the phone's SIM page (and on the one for
+access points, to clean up after version 1.2), and presses nothing else. The pages have to be in
+English. If you would rather not allow it, press the switch on the SIM page yourself. The app opens the
+page and keeps track.
 
-**Payment apps.** Google Pay and others do not let anyone pay while an app from outside the Play Store has
-that permission. So this app does not keep it. It switches the permission off itself as soon as the work is
-done or stuck, or after two minutes when there is nothing to do, and asks for it again the next time. The
-quick way to allow it is Android's own shortcut: choose the app once under Accessibility > Accessibility shortcuts >
-Volume up and down buttons, and from then on hold both buttons for 3 seconds when it asks.
+**Payment apps.** Google Pay and others do not let anyone pay while an app from outside the Play Store
+has that permission. So this app does not keep it. It switches the permission off itself as soon as the
+work is done or stuck, or after two minutes when there is nothing to do, and asks for it again the next
+time. The quick way to allow it is Android's own shortcut: choose the app once under Accessibility >
+Accessibility shortcuts > Volume up and down buttons, and from then on hold both buttons for 3 seconds
+when it asks.
 
 ### Cutting only the calls to Jio
 

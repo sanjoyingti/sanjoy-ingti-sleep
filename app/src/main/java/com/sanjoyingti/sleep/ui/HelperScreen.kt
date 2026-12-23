@@ -80,7 +80,7 @@ fun HelperScreen(ui: HelperUi, actions: HelperActions, onBack: () -> Unit) {
                         "Wi-Fi and a minute."
                 } else {
                     "Android doesn't let an app cut only the calls. Shizuku, a free and open app, can help with that. " +
-                        "You set it up once. Have Wi-Fi on for it."
+                        "You need Wi-Fi to set it up. After that it works without."
                 },
                 Modifier.padding(top = 6.dp),
             )
@@ -143,6 +143,7 @@ private fun setUp(ui: HelperUi, actions: HelperActions) = listOf(
         done = ui.runs || ui.hasUsbDebugging,
         texts = listOf(
             "It's in the developer options, and it keeps Shizuku running when you leave your Wi-Fi.",
+            "Is it greyed out? Then first switch off Auto Blocker in the phone's settings, under Security and privacy.",
             "Further down, set Default USB configuration to Charging phone only. Otherwise Samsung may stop Shizuku.",
         ),
     ) { MainButton("Open developer options", "open_developer", onClick = actions::openDeveloperOptions) },

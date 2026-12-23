@@ -1616,6 +1616,12 @@ def pictures():
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
         pause(1.6)
         shot(f"scene_{scene}")
+        if scene.startswith("cut_"):
+            w, h = screen()
+            for _ in range(2):
+                sh(f"input swipe {w // 2} {int(h * 0.8)} {w // 2} {int(h * 0.2)} 200")
+            pause(1)
+            shot(f"scene_{scene}_below")
 
 
 @section("No crashes")
