@@ -268,8 +268,8 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
         when (ui.mode) {
             CallMode.BUSY -> BusyText(ui, actions)
             CallMode.NOT_REACHABLE -> {
-                WayChoice(ui.keepsInternet, actions::setWay)
-                if (ui.keepsInternet) CallsCutText(ui, actions) else NotReachableText(ui, actions)
+                WayChoice(ui.keepsInternet, explains = !ui.callsOn && !ui.comingBack, actions::setWay)
+                if (ui.keepsInternet) CallsCutText(ui) else NotReachableText(ui, actions)
             }
             CallMode.SWITCHED_OFF -> SwitchedOffText(ui, actions)
         }
@@ -282,7 +282,7 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
             )
         }
         if (ui.steps.isNotEmpty()) StepList(ui, actions)
-        if (ui.keepsInternet && ui.callsOn && ui.isDone) CutCheck(ui.cut, actions)
+        if (ui.keepsInternet && ui.callsOn && ui.mode == CallMode.NOT_REACHABLE && ui.isDone) CallsCut(ui, actions)
         if (ui.cut.isSlow && !ui.callsOn) {
             Warning("Calls to Jio may come in again, but the phone hasn't connected for them yet. If that stays so, restart it.")
         }
@@ -381,7 +381,7 @@ private fun BusyText(ui: HomeUi, actions: HomeActions) {
 
 /** The two ways to be not reachable. */
 @Composable
-private fun WayChoice(keepsInternet: Boolean, onChoose: (Boolean) -> Unit) {
+private fun WayChoice(keepsInternet: Boolean, explains: Boolean, onChoose: (Boolean) -> Unit) {
     Column(
         Modifier
             .padding(bottom = 10.dp)
@@ -389,13 +389,13 @@ private fun WayChoice(keepsInternet: Boolean, onChoose: (Boolean) -> Unit) {
     ) {
         Way(
             "Keep Jio's internet on",
-            "Only the calls are cut. This is new and needs the free app Shizuku.",
+            "Only the calls are cut. This is new and needs the free app Shizuku.".takeIf { explains },
             keepsInternet,
             "way_calls",
         ) { onChoose(true) }
         Way(
             "Switch the Jio SIM off",
-            "Your internet then comes from Wi-Fi or another SIM.",
+            "Your internet then comes from Wi-Fi or another SIM.".takeIf { explains },
             !keepsInternet,
             "way_sim",
         ) { onChoose(false) }
@@ -403,7 +403,7 @@ private fun WayChoice(keepsInternet: Boolean, onChoose: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Way(title: String, text: String, chosen: Boolean, tag: String, onChoose: () -> Unit) {
+private fun Way(title: String, text: String?, chosen: Boolean, tag: String, onChoose: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         Modifier
@@ -420,14 +420,13 @@ private fun Way(title: String, text: String, chosen: Boolean, tag: String, onCho
         )
         Column(Modifier.padding(start = 12.dp)) {
             Text(title, style = Type.strong, color = palette.text)
-            Quiet(text)
+            if (text != null) Quiet(text)
         }
     }
 }
 
 @Composable
-private fun CallsCutText(ui: HomeUi, actions: HomeActions) {
-    val others = ui.others.inWords()
+private fun CallsCutText(ui: HomeUi) {
     when {
         ui.comingBack || ui.simsUnknown -> Unit
 
@@ -436,16 +435,23 @@ private fun CallsCutText(ui: HomeUi, actions: HomeActions) {
                 "Jio, maybe not even emergency calls, and SMS may come late.",
         )
 
-        ui.isDone -> {
-            Quiet(
-                "Jio's internet goes on. Until you turn this off, you can't make calls with Jio, maybe not even " +
-                    "emergency calls, and SMS may come late.",
-            )
-            if (others.isNotEmpty()) OtherCalls(ui, others, actions)
-        }
-
+        // The SIM has to come on first.
         ui.isUnderWay && ui.cutStep?.underWay != true -> Quiet(AT_WORK)
     }
+}
+
+/** The calls to Jio are cut, as far as the app can tell. */
+@Composable
+private fun CallsCut(ui: HomeUi, actions: HomeActions) {
+    if (ui.cut.works == null) CutCheck(ui.cut, actions)
+    if (ui.cut.works == false) return CutCheck(ui.cut, actions)
+    Quiet(
+        "Jio's internet goes on. Until you turn this off, you can't make calls with Jio, maybe not even emergency " +
+            "calls, and SMS may come late.",
+        Modifier.padding(top = 14.dp),
+    )
+    if (ui.others.isNotEmpty()) OtherCalls(ui, ui.others.inWords(), actions)
+    if (ui.cut.works == true) CutCheck(ui.cut, actions)
 }
 
 /** Only a call from another phone can show what callers hear. */

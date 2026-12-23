@@ -1130,7 +1130,7 @@ POINTS = "content://telephony/carriers"
 def start_shizuku():
     """What Shizuku does when Start is tapped in it, with the rights of Android's debugging and no more."""
     home = os.path.dirname(sh(f"pm path {SHIZUKU}").splitlines()[0].replace("package:", ""))
-    said = sh(f"su 2000 runcon u:r:shell:s0 {home}/lib/x86_64/libshizuku.so")
+    said = sh(f"su 2000 runcon u:r:shell:s0 sh -c {home}/lib/x86_64/libshizuku.so")
     pause(4)
     print("  ", said.splitlines()[-1:], sh("ps -AZ | grep shizuku_server"), flush=True)
     return "exit with 0" in said
@@ -1191,6 +1191,29 @@ def is_cut(seconds=60):
     return reach(text="The calls to Jio are cut", timeout=seconds)
 
 
+def cut():
+    """Switches it on, and says yes to whatever is asked the first time."""
+    if not sh(f"pm path {SHIZUKU}"):
+        install(os.environ.get("SHIZUKU_APK", "shizuku.apk"))
+    if points() != JIO_POINTS:
+        with_jio()
+        with_jio_points()
+    if not sh("pidof shizuku_server"):
+        start_shizuku()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    tap("way_calls")
+    to_top()
+    tap("switch_calls")
+    if wait_for("ask_helper", timeout=6):
+        tap("ask_helper")
+        tap(text="(?i)allow all the time", scroll=False)
+    if wait_for("explain_continue", timeout=6):
+        tap("explain_continue", scroll=False)
+    return is_cut()
+
+
 def mobile_internet():
     """Android's number for the mobile internet connection. It is another one after each new connection."""
     found = [l for l in sh("dumpsys connectivity").splitlines() if "NetworkAgentInfo{" in l and "INTERNET" in l and "MOBILE" in l]
@@ -1217,7 +1240,7 @@ def helper():
     shot("51_get")
     tap("get_helper")
     pause(4)
-    seen = sh("dumpsys activity activities | grep -m3 'dat=https'")
+    seen = sh("logcat -d -s ActivityTaskManager:I | grep 'android.intent.action.VIEW dat=https'")
     check("the download starts from Shizuku's own page", "github.com" in seen, seen)
     sh("am force-stop com.android.chrome")
 
@@ -1318,11 +1341,9 @@ def keep_internet():
 
 @section("Not reachable, with Shizuku gone")
 def helper_gone():
+    with_jio_points()
     ask_for_calls()
-    open_app()
-    to_top()
-    tap("switch_calls")
-    check("cut", is_cut(), screen_text())
+    check("cut", cut(), screen_text())
     stop_shizuku()
     to_top()
     tap("switch_calls")
@@ -1340,12 +1361,7 @@ def helper_gone():
     check("the reminder is gone", wait_until(lambda: "Jio" not in reminders(), 10), reminders())
 
     # Shizuku comes back while the app waits for it.
-    with_jio_points()
-    start_shizuku()
-    open_app()
-    to_top()
-    tap("switch_calls")
-    check("cut once more", is_cut(), screen_text())
+    check("cut once more", cut(), screen_text())
     stop_shizuku()
     to_top()
     tap("switch_calls")
@@ -1360,10 +1376,7 @@ def helper_gone():
 
 @section("Not reachable, through a restart of the phone")
 def cut_restart():
-    open_app()
-    to_top()
-    tap("switch_calls")
-    check("cut", is_cut(), screen_text())
+    check("cut", cut(), screen_text())
     restart_phone()
     check("the calls stay cut", points()[1][1] == "ims.sleep-off", points())
     check("a reminder says so without opening the app", wait_until(lambda: "Calls to Jio are cut" in reminders(), 60), reminders())
@@ -1398,10 +1411,7 @@ def service_for_calls():
 def stronger():
     before = service_for_calls()
     fresh_log()
-    open_app()
-    to_top()
-    tap("switch_calls")
-    check("cut in the gentle way", is_cut(), screen_text())
+    check("cut in the gentle way", cut(), screen_text())
     tap("cut_fails")  # It was checked before, and rings after all.
     check("it offers the stronger way", reach("try_stronger"), screen_text())
     shot("64_fails")
@@ -1429,11 +1439,7 @@ def stronger():
     check("a reminder says that calls come in again", wait_until(lambda: "The phone has restarted" in reminders(), 60), reminders())
     open_app()
     check("and the switch is off", not is_on("switch_calls"), screen_text())
-    start_shizuku()
-    open_app()
-    to_top()
-    tap("switch_calls")
-    check("the next time the gentle way is used again", wait_until(lambda: points()[1][1] == "ims.sleep-off", 40), points())
+    check("the next time the gentle way is used again", cut() and points()[1][1] == "ims.sleep-off", points())
     to_top()
     tap("switch_calls")
     check("everything is as before", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())

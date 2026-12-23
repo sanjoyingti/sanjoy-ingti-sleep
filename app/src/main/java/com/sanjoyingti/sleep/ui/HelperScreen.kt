@@ -86,7 +86,7 @@ fun HelperScreen(ui: HelperUi, actions: HelperActions, onBack: () -> Unit) {
                 StepRow(index + 1, task.title, detail = null, done = task.done)
                 if (index == current) {
                     Column(Modifier.padding(start = 42.dp)) {
-                        task.texts.forEach { Quiet(it, Modifier.padding(top = 6.dp)) }
+                        task.texts.forEachIndexed { line, text -> Quiet(text, Modifier.padding(top = if (line == 0) 4.dp else 10.dp)) }
                         Actions(task.buttons)
                     }
                 }
