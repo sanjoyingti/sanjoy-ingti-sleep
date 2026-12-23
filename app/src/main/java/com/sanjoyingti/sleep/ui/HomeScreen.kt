@@ -354,8 +354,8 @@ private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
             } else {
                 Warning(
                     "A call to Jio still came in ${ui.jioCallAt}. The app declined it, so that caller heard that " +
-                        "you're busy. If Wi-Fi calling is on in the Phone app's settings, switch it off and call " +
-                        "again. If that does not help, this way does not work with your phone and SIM.",
+                        "you're busy. If Wi-Fi calling or backup calling is on in the phone's settings, switch it " +
+                        "off and call again. If that does not help, this way does not work with your phone and SIM.",
                 )
             }
             OtherCalls(ui, actions)

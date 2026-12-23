@@ -21,6 +21,17 @@ import android.widget.TextView;
 public class PointListActivity extends Activity {
 
     @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        // Somebody has typed in the access point by hand, and Android has mixed it into Jio's own.
+        if (getIntent().getBooleanExtra("swallowed", false)) {
+            Points.reset(true);
+            Points.ALL.get(0).fields.put("Name", "Quiet");
+            Points.ALL.get(0).fields.put("APN type", "default,supl,ia,ims");
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         show();

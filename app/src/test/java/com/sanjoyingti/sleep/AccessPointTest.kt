@@ -37,6 +37,10 @@ private class PretendPages(
     /** The page "Mobile networks" comes first. */
     private val startsFurtherUp: Boolean = false,
     private val refusal: String? = null,
+    /** Questions open on the form itself and not in a window above it. */
+    private val sameWindow: Boolean = false,
+    /** How this phone writes "IPv4/IPv6". */
+    private val both: String = "IPv4/IPv6",
     /** The form does not know the numbers of the network. */
     private val knowsNetwork: Boolean = true,
     /** A page only reacts to a finger, not to the way a screen reader presses. */
@@ -99,6 +103,8 @@ private class PretendPages(
         timesSelecting++
     }
 
+    override fun whatElse() = "On the screen: something else"
+
     override fun goBack() {
         history += "back"
         later { if (popup != null) popup = null else if (form != null) form = null else wrong += "left the list" }
@@ -118,7 +124,7 @@ private class PretendPages(
         pieces.clear()
         rows = 0
         popup?.let(::draw)
-        val window = if (popup == null) 0 else 1
+        val window = if (popup == null || sameWindow && popup is Popup.Text) 0 else 1
         when {
             further -> drawMobileNetworks(window)
             form != null -> drawForm(window, form!!)
@@ -208,7 +214,7 @@ private class PretendPages(
     private fun open(field: String) = later {
         typed = form?.get(field).orEmpty()
         popup = when (field) {
-            "APN protocol" -> Popup.Choices(field, listOf("IPv4", "IPv6", "IPv4/IPv6"))
+            "APN protocol" -> Popup.Choices(field, listOf("IPv4", "IPv6", both))
             in OURS -> Popup.Text(field)
             else -> Popup.Text(field).also { wrong += field }
         }
@@ -492,7 +498,23 @@ class AccessPointPresserTest {
     }
 
     @Test
-    fun `a page that never comes is reported`() {
-        assertEquals(Why.NO_LIST, PretendPages(opensAfter = 900_000).use()?.why)
+    fun `it copes with questions on the form itself and with other spellings`() {
+        for (look in Look.entries) {
+            val same = PretendPages(look, sameWindow = true)
+            assertNull(same.use())
+            assertQuietIsRight(same)
+
+            val other = PretendPages(look, both = "IPV4V6")
+            assertNull(other.use())
+            assertEquals("IPV4V6", other.jio.single { it.on }.fields["APN protocol"])
+            assertEquals(emptyList<String>(), other.wrong)
+        }
+    }
+
+    @Test
+    fun `a page that never comes is reported, with what is there instead`() {
+        val trouble = PretendPages(opensAfter = 900_000).use()
+        assertEquals(Why.NO_LIST, trouble?.why)
+        assertEquals("On the screen: something else", trouble?.page)
     }
 }

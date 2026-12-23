@@ -137,7 +137,10 @@ class AccessPointPresser(
         if (page.isForm) return fill(page, point)
 
         val choice = asked?.takeIf(page::asks)?.let { point.fields[it] }
-        if (choice != null) return page.choice(choice)?.let { press("choose $choice", it) { answeredAt = now } } ?: Next.Wait
+        if (choice != null) {
+            val item = page.choice { same(it, choice) } ?: return Next.Wait
+            return press("choose $choice", item) { answeredAt = now }
+        }
 
         if (page.isFormMenu) {
             val item = page.save?.takeIf { right.containsAll(point.fields.keys) } ?: return back("the menu")
@@ -152,7 +155,7 @@ class AccessPointPresser(
         if (now - savedAt < SETTLES_WITHIN) return Next.Wait
         for ((field, wanted) in point.fields + network) {
             val value = page.value(field) ?: continue
-            if (if (field in network) value.isNotEmpty() else value.equals(wanted, ignoreCase = true)) {
+            if (if (field in network) value.isNotEmpty() else same(value, wanted)) {
                 right += field
                 continue
             }
@@ -212,6 +215,12 @@ class AccessPointPresser(
         strangeSince = null
         if (selected == null) selected = entries.firstOrNull { it.isOn }?.name.orEmpty()
         return then(entries)
+    }
+
+    /** The same thing, no matter if it is written "IPv4/IPv6" or "IPV4V6". */
+    private fun same(one: String, other: String): Boolean {
+        fun String.plain() = lowercase().replace(" ", "").replace("ipv4v6", "ipv4/ipv6")
+        return one.plain() == other.plain()
     }
 
     private fun remove(name: String, piece: Piece) = press(name, piece) {
@@ -284,7 +293,7 @@ class AccessPointPresser(
             }
 
             when {
-                last.isEmpty() && now - start > PAGE_PATIENCE -> return Trouble(slot, Why.NO_LIST, "")
+                last.isEmpty() && now - start > PAGE_PATIENCE -> return Trouble(slot, Why.NO_LIST, phone.whatElse())
                 now - knownAt > PAGE_PATIENCE || now - start > PATIENCE -> return Trouble(slot, Why.STUCK, last, name)
             }
             phone.pause(LOOK_AGAIN_AFTER)

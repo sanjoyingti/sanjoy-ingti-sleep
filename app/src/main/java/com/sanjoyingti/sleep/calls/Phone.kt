@@ -7,6 +7,9 @@ interface Phone {
 
     /** Presses the phone's back button. */
     fun goBack()
+
+    /** What is on the screen when it is none of the expected pages, for whoever repairs the app. */
+    fun whatElse(): String
 }
 
 /** Why the app did not get through a settings page. */

@@ -82,7 +82,7 @@ class SimPresser(private val phone: SimPhone) {
                 if (on && !foundSwitch && phone.isOn(slot) == true) return null
                 // The page never showed it on, so it must not pass for on.
                 if (on && shown != true) phone.pageSays(slot, false)
-                return Trouble(slot, why, last)
+                return Trouble(slot, why, last.ifEmpty(phone::whatElse))
             }
             phone.pause(LOOK_AGAIN_AFTER)
         }

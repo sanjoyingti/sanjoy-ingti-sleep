@@ -76,6 +76,11 @@ class SimSwitchService : AccessibilityService() {
         return pieces
     }
 
+    /** The apps on the screen, for when none of the pages is. */
+    fun whatElse(): String = runCatching { windows }.getOrNull().orEmpty()
+        .mapNotNull { it.root?.packageName }.distinct()
+        .joinToString(prefix = "On the screen: ")
+
     private fun piece(node: AccessibilityNodeInfo, window: Int, row: Int): Piece {
         val place = Rect().also(node::getBoundsInScreen)
         return Piece(

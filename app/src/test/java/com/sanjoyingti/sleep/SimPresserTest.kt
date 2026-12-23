@@ -71,6 +71,8 @@ private class PretendGalaxy(
         if (on) offByPage -= slot else offByPage += slot
     }
 
+    override fun whatElse() = "On the screen: something else"
+
     override fun goBack() {
         question = null
         otherQuestion = false

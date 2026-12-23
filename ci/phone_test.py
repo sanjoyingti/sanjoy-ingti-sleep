@@ -908,6 +908,24 @@ def points_16():
     at_work_until_done("37_undo")
     check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
 
+    # The access point was typed in by hand before, and Android has mixed it into Jio's own.
+    sh(f"am force-stop {SIM_PAGE}; am start -W -n {SIM_PAGE}/.PointListActivity --ez swallowed true")
+    pause(1)
+    sh("input keyevent HOME")
+    fresh_log()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("an entry typed in by hand is put right and used", at_work_until_done("38_swallowed"), pressed())
+    check("it stays the only one", [l.split(" {")[0] for l in pressed()] == ["APN save", "SIM 1 off", "SIM 1 on"], pressed())
+    fresh_log()
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("the way back brings Jio's own entry back", at_work_until_done("39_reset"), pressed())
+    check("by resetting the list", pressed() == ["APN reset", "APN select Jio 4G", "SIM 1 off", "SIM 1 on"], pressed())
+    check("everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
+
 
 @section("Not reachable, on Samsung's pages of Android 15")
 def points_15():

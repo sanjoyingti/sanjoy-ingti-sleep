@@ -205,6 +205,8 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
     override suspend fun pause(millis: Long) = delay(millis)
 
+    override fun whatElse(): String = SimSwitchService.connected.value?.whatElse() ?: "The service is gone"
+
     override fun goBack() {
         SimSwitchService.connected.value?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
     }

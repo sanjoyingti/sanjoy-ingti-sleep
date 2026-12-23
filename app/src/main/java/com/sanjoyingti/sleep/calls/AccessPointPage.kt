@@ -22,7 +22,11 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
         fun mentions(text: String): Boolean = words.any { it.contains(text, ignoreCase = true) }
     }
 
-    /** A question that wants a text, such as the one behind "APN type". */
+    /**
+     * A question that wants a text, such as the one behind "APN type".
+     *
+     * @property field what it asks for, or null when that cannot be told.
+     */
     class Question(val field: String?, val input: Piece, val ok: Piece?)
 
     /** What can be pressed now. The page below a question or a menu is still there, but out of reach. */
@@ -30,8 +34,10 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
 
     private val input = front.firstOrNull { it.editable }
 
+    private val seesForm = front.count { piece -> ONLY_ON_FORM.any(piece::says) } >= 2
+
     /** The form for one entry. */
-    val isForm: Boolean = input == null && front.count { piece -> ONLY_ON_FORM.any(piece::says) } >= 2
+    val isForm: Boolean = seesForm && input == null
 
     /** The settings page further up, which has the list as one of its rows. */
     private val isAround = !isForm && front.any { piece -> AROUND.any(piece::startsLike) }
@@ -40,7 +46,9 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
         get() = input?.let {
             Question(
                 field = AccessPoint.QUIET.fields.keys.plus(listOf(AccessPoint.MCC, AccessPoint.MNC))
-                    .firstOrNull { field -> front.any { piece -> piece !== input && piece.says(field) } },
+                    .firstOrNull { field -> front.any { piece -> piece !== input && piece.says(field) } }
+                    // If the form can be seen as well, its fields are not what is asked for.
+                    .takeUnless { seesForm },
                 input = input,
                 ok = yes ?: front.firstOrNull { piece -> piece.says("OK") },
             )
@@ -96,7 +104,7 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
     /** The choices of this field are on the screen. */
     fun asks(field: String): Boolean = !isForm && input == null && front.any { it.says(field) }
 
-    fun choice(words: String): Piece? = front.firstOrNull { it.says(words) }
+    fun choice(isIt: (String) -> Boolean): Piece? = front.firstOrNull { it.text != null && isIt(it.text) }
 
     /** The button that agrees to a question. */
     val yes: Piece? get() = front.firstOrNull { it.id == SimPage.YES_BUTTON && it.enabled }
