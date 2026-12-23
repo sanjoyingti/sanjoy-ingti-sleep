@@ -770,6 +770,7 @@ def samsung_page():
     fresh_log()
     open_app()
     to_top()
+    tap("mode_switched_off")
     tap("switch_calls")
     film("20_samsung_off", 8)
     check("it presses the switch of SIM 1 and says yes", wait_until(lambda: "SIM 1 off" in page_log(), 40), page_log())
