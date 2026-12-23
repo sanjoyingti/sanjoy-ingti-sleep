@@ -148,9 +148,7 @@ public class PointFormActivity extends Activity {
 
     private void save() {
         String mcc = fields.get("MCC");
-        if (Points.refuses(this)) {
-            say("Carrier does not allow adding APNs of type ims.");
-        } else if (fields.get("Name") == null || fields.get("APN") == null || mcc == null || mcc.length() != 3) {
+        if (fields.get("Name") == null || fields.get("APN") == null || mcc == null || mcc.length() != 3) {
             say("Name, APN and MCC must be filled in.");
         } else {
             if (point == null) {

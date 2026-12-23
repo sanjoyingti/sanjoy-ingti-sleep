@@ -29,7 +29,8 @@ public class SimPageActivity extends Activity {
         list.setPadding(dp(16), dp(96), dp(16), dp(48));
         list.addView(text("SIM manager", 22, null));
         list.addView(text("SIM cards", 14, null));
-        list.addView(sim(0, "SIM 1", "T-Mobile"));
+        String first = Settings.Global.getString(getContentResolver(), "sim_page_first");
+        list.addView(sim(0, "SIM 1", first == null ? "T-Mobile" : first));
         list.addView(sim(1, "SIM 2", "airtel"));
         list.addView(text("Preferred SIMs", 14, null));
         for (String job : new String[] {"Calls", "Messages", "Mobile data"}) {

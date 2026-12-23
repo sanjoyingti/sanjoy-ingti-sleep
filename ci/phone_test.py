@@ -11,7 +11,6 @@ import functools
 import http.server
 import os
 import re
-import shlex
 import shutil
 import socketserver
 import subprocess
@@ -886,10 +885,6 @@ def samsung_page():
 
 
 MAIN = f"{PKG}/.MainActivity"
-WAY_THERE = ["APN add", "APN save", "APN select Quiet", "SIM 1 off", "SIM 1 on"]
-WAY_BACK = ["APN select Jio 4G", "APN delete Quiet", "SIM 1 off", "SIM 1 on"]
-
-
 def pressed():
     """What the app has pressed on the copies of Samsung's pages."""
     return re.findall(r"SimPage *: (.*)", page_log())
@@ -906,46 +901,55 @@ def at_work_until_done(name, seconds=120):
     return started and done
 
 
-def not_reachable(look):
-    sh(f"settings put global points_look {look}")
+def let_calls_in():
+    """The button on the reminder."""
+    sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {MAIN}")
+
+
+def with_jio():
+    """The copies of Samsung's pages, and Jio as the SIM in the phone."""
+    said = install(make_samsung_pages())
+    sim_tool("name", "Jio")
+    sh("settings put global sim_page_first Jio\\ True5G")
+    return "Success" in said
+
+
+def without_jio():
+    sim_tool("name", "T-Mobile")
+    sh("settings delete global sim_page_first; settings delete global points_look")
+    adb("uninstall", SIM_PAGE)
+
+
+@section("Not reachable")
+def not_reachable():
+    check("the copies of Samsung's pages install", with_jio())
     fresh_log()
     open_app()
     to_top()
     tap("mode_not_reachable")
-    check("it says what it does and that it is for Jio", wait_for(text="For Jio.*internet stays on"), screen_text())
-    shot(f"30_{look}_ready")
+    check("it says what happens to Jio", wait_for(text="The app switches Jio off for you"), screen_text())
+    shot("30_ready")
     switch_calls()
-    check("the app does its work and comes back", at_work_until_done(f"31_{look}_there"), pressed())
-    log = pressed()
-    check("every press was needed and right", [l.split(" {")[0] for l in log] == WAY_THERE, log)
-    saved = dict(re.findall(r"[{ ]([^={},]+)=((?:[^,}]|,(?! ))*)", next((l for l in log if "save" in l), "")))
-    print("  saved:", saved)
-    wanted = {"Name": "Quiet", "APN": "jionet", "MMSC": "http://quiet", "APN type": "default,supl,ims",
-              "APN protocol": "IPv4/IPv6", "MCC": "405", "MNC": "857"}
-    check("the access point is right", saved == wanted, saved)
+    check("the app does its work and comes back", at_work_until_done("31_there"), pressed())
+    check("only Jio's switch was pressed", pressed() == ["SIM 1 off"], pressed())
     inside()
-    check("the screen says that it is done", wait_for(text="Jio has reconnected"), screen_text())
+    check("the screen says that Jio is off", wait_for(text="The Jio SIM is off"), screen_text())
     check("it says that phone calls are stopped", wait_for(text="Phone calls are stopped"), screen_text())
-    shot(f"32_{look}_done")
-    check("a reminder says so", "Jio is not reachable for calls" in reminders(), reminders())
+    check("it says what callers hear, and where the internet comes from",
+          wait_for(text="hear that you're not reachable or switched off. Wi-Fi gives you internet"), screen_text())
+    shot("32_done")
+    check("a reminder says so", "Jio is switched off" in reminders(), reminders())
     check("the internet still works", reaches(uid("com.android.chrome")))
-    check("payments work while Jio is not reachable", payments_work())
-
-    # The virtual phone's calls do not come in the way Jio's do, so here one still gets through.
-    rang, declined = ring(CALLER)
-    check("a call that still gets in is declined", declined and not rang, f"rang={rang} declined={declined}")
-    open_app()
-    check("the app tells about it", wait_for(text="A call to Jio still came in at"), screen_text())
-    shot(f"33_{look}_call_came_in")
+    check("payments work while Jio is off", payments_work())
 
     fresh_log()
-    sh(f"am start -W -a com.sanjoyingti.sleep.LET_CALLS_IN -n {MAIN}")
+    let_calls_in()
     check("it says what is to be allowed and why", wait_for(text="Google Pay and other payment apps don't work while it's on"),
           screen_text())
-    shot(f"33_{look}_asks")
+    shot("33_asks")
     allow()
-    check("from the reminder, everything is put back", at_work_until_done(f"34_{look}_back"), pressed())
-    check("every press was needed and right", pressed() == WAY_BACK, pressed())
+    check("from the reminder, Jio comes back", at_work_until_done("34_back"), pressed())
+    check("only its switch was pressed", pressed() == ["SIM 1 on"], pressed())
     inside()
     check("the screen says everyone can reach you", wait_for(text="Everyone can reach you"), screen_text())
     check("the reminder is gone", "Jio" not in reminders() and "SIM" not in reminders(), reminders())
@@ -954,80 +958,120 @@ def not_reachable(look):
     check("payments work again", payments_work())
 
 
-@section("Not reachable, on Samsung's pages of Android 16")
-def points_16():
-    check("the copies of Samsung's pages install", "Success" in install(make_samsung_pages()))
-    sim_tool("name", "Jio")
-    not_reachable(16)
-
-    # A phone that does not accept such an access point.
-    sh("settings put global points_refuse 1")
+@section("Not reachable, by hand")
+def by_hand():
+    """Without the permission. The switch is pressed the way a person does it."""
+    with_jio()
     fresh_log()
     open_app()
-    switch_calls()
-    check("the app comes back when the phone refuses", at_work_until_done("35_refused"), pressed())
-    check("it passes on what the phone says", wait_for(text="It says: Carrier does not allow adding APNs of type ims.$"), screen_text())
-    check("the SIM was left alone", not [l for l in pressed() if "SIM" in l or "select" in l], pressed())
     to_top()
-    shot("36_refused")
-    sh("settings delete global points_refuse")
-    switch_calls()
-    at_work_until_done("37_undo")
-    check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
+    tap("mode_not_reachable")
+    to_top()
+    tap("switch_calls")
+    check("it can be done by hand as well", wait_for(text="On the phone's SIM page, switch Jio off, then come back here"), screen_text())
+    tap("by_hand")
+    pause(2)
+    check("the phone's SIM page opens", in_front(SIM_PAGE))
+    shot("35_by_hand")
+    tap("switch_widget", scroll=False)
+    tap("button1", scroll=False)
+    pause(4)
+    sim_tool("card", "0")
+    pause(4)
+    sh("input keyevent BACK")
+    listed = "ABSENT" not in sh("getprop gsm.sim.state")
+    print("  the SIM:", sh("getprop gsm.sim.state"), flush=True)
+    check("the app has pressed nothing itself", pressed() == ["SIM 1 off"] and not may_press(), pressed())
+    if listed:
+        print("  This virtual phone goes on listing the SIM, so the app cannot notice.")
+        check("the app does not claim that it is done", wait_for(text="The Jio SIM is still on"), screen_text())
+    else:
+        check("the app notices that Jio is off", wait_for(text="The Jio SIM is off"), screen_text())
+        check("a reminder says so", wait_until(lambda: "Jio is switched off" in reminders(), 10), reminders())
+    to_top()
+    shot("36_by_hand_done")
+    to_top()
+    tap("switch_calls")
+    if not listed:
+        check("Jio can be switched on by hand as well", wait_for(text="switch Jio on, then come back here"), screen_text())
+        tap("by_hand")
+        pause(2)
+        tap("switch_widget", scroll=False)
+        tap("button1", scroll=False)
+        pause(4)
+        sim_tool("card", "1")
+        wait_until(lambda: "LOADED" in sh("getprop gsm.sim.state"), 40)
+        pause(4)
+        sh("input keyevent BACK")
+    check("then everyone can reach you", wait_for(text="Everyone can reach you", timeout=30), screen_text())
+    without_jio()
 
-    # The access point was typed in by hand before, and Android has mixed it into Jio's own.
-    sh(f"am force-stop {SIM_PAGE}; am start -W -n {SIM_PAGE}/.PointListActivity --ez swallowed true")
+
+def left_by_12(stopped, old="Jio 4G"):
+    """The phone and the app the way version 1.2 has left them with "Not reachable" on, or on the way back."""
+    sh(f"am force-stop {PKG}; am force-stop {SIM_PAGE}")
+    sh(f"am start -W -n {SIM_PAGE}/.PointListActivity --ez {'left' if old else 'swallowed'} true")
     pause(1)
     sh("input keyevent HOME")
+    with open(f"{OUT}/left.xml", "w") as f:
+        f.write(f"""<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <set name="lineNames"><string>0:Jio</string></set><string name="callMode">NOT_REACHABLE</string>
+    <boolean name="callsStopped" value="{str(stopped).lower()}" /><string name="quietPoint">SELECTED</string>
+    <string name="oldPoint">{old}</string><boolean name="reconnect" value="false" /><long name="jioCallAt" value="5" />
+    <boolean name="askedNotifications" value="true" /><boolean name="appsCut" value="false" />
+</map>""")
+    adb("push", f"{OUT}/left.xml", "/data/local/tmp/left.xml")
+    sh(f"cat /data/local/tmp/left.xml > /data/data/{PKG}/shared_prefs/sleep.xml")
     fresh_log()
     open_app()
-    switch_calls()
-    check("an entry typed in by hand is put right and used", at_work_until_done("38_swallowed"), pressed())
-    check("it stays the only one", [l.split(" {")[0] for l in pressed()] == ["APN save", "SIM 1 off", "SIM 1 on"], pressed())
-    fresh_log()
-    open_app()
-    switch_calls()
-    check("the way back brings Jio's own entry back", at_work_until_done("39_reset"), pressed())
-    check("by resetting the list", pressed() == ["APN reset", "APN select Jio 4G", "SIM 1 off", "SIM 1 on"], pressed())
-    check("everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
 
 
-@section("Not reachable, on Samsung's pages of Android 15")
-def points_15():
-    install(make_samsung_pages())
-    sim_tool("name", "Jio")
-    not_reachable(15)
+@section("Cleaning up after version 1.2")
+def clean_up():
+    with_jio()
+    for look in (16, 15):
+        sh(f"settings put global points_look {look}")
+        left_by_12(stopped=True)
+        check("it says that the old access point is not back", wait_for(text="Jio's old access point is not back yet"), screen_text())
+        to_top()
+        shot(f"37_{look}_left")
+        tap("try_again")
+        allow()
+        check("the app does its work and comes back", at_work_until_done(f"38_{look}_clean"), pressed())
+        check("the access point goes, and then Jio",
+              pressed() == ["APN select Jio 4G", "APN delete Quiet", "SIM 1 off"], pressed())
+        check("the screen says that Jio is off", wait_for(text="The Jio SIM is off"), screen_text())
+        fresh_log()
+        open_app()
+        switch_calls()
+        check("Jio comes back", until_back(90) and pressed() == ["SIM 1 on"], pressed())
+        check("everyone can reach you", wait_for(text="Everyone can reach you"), screen_text())
 
-    # A SIM page on which nothing changes. Then restarting the phone does it as well.
-    sh("settings put global sim_page_stubborn 1")
-    fresh_log()
-    open_app()
-    switch_calls()
-    check("the app comes back when the SIM does not change", at_work_until_done("35_15_stubborn", 150), pressed())
-    check("it says what is left and how else it can be done",
-          wait_for(text="Or restart the phone, which also reconnects Jio"), screen_text())
-    shot("36_15_stubborn")
-    sh(f"am broadcast -a android.intent.action.BOOT_COMPLETED -n {PKG}/.StartupReceiver")
-    check("after a restart of the phone that is done", wait_for(text="Jio has reconnected"), screen_text())
-    sh("settings delete global sim_page_stubborn")
-    switch_calls()
-    at_work_until_done("37_15_undo")
-    check("switched off, everything is normal again", wait_for(text="Everyone can reach you"), screen_text())
-
-    sh("settings delete global points_look")
-    sim_tool("name", "T-Mobile")
-    adb("uninstall", SIM_PAGE)
-    open_app()
+    left_by_12(stopped=False)
+    check("it says that calls are not back", wait_for(text="Calls are not back yet"), screen_text())
     to_top()
-    tap("mode_busy")
+    tap("try_again")
+    allow()
+    check("the app puts everything back", until_back(120), pressed())
+    check("every press was needed and right",
+          pressed() == ["APN select Jio 4G", "APN delete Quiet", "SIM 1 off", "SIM 1 on"], pressed())
+    check("everyone can reach you", wait_for(text="Everyone can reach you"), screen_text())
+
+    # The access point was typed in by hand before, and Android had mixed it into Jio's own.
+    left_by_12(stopped=False, old="")
+    to_top()
+    tap("try_again")
+    allow()
+    check("Jio's own access point comes back by resetting the list", until_back(120)
+          and pressed() == ["APN reset", "APN select Jio 4G", "SIM 1 off", "SIM 1 on"], pressed())
+    without_jio()
 
 
 @section("Giving the permission back")
 def permission():
     """Payment apps do not work while the app may press things, so it keeps that no longer than it has to."""
-    install(make_samsung_pages())
-    sim_tool("name", "Jio")
-    sh("settings put global points_look 16")
+    with_jio()
     open_app()
     to_top()
     tap("mode_not_reachable")
@@ -1039,23 +1083,25 @@ def permission():
     fresh_log()
     switch_calls()
     check("then it does not ask any more", at_work_until_done("43_allowed_before"), pressed())
-    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
+    check("only the right switch was pressed", pressed() == ["SIM 1 off"], pressed())
     check("payments work as soon as it is done", payments_work())
     open_app()
     switch_calls()
     check("and back", until_back(90) and payments_work(), pressed())
 
-    sh("settings put global points_refuse 1")
+    # A SIM page on which nothing changes.
+    sh("settings put global sim_page_stubborn 1")
     open_app()
     switch_calls()
-    check("the app gets stuck", until_back(90) and wait_for("try_again"), screen_text())
+    check("the app gets stuck", until_back(100) and wait_for("try_again"), screen_text())
+    check("it says why", wait_for(text="the Jio SIM did not change in time"), screen_text())
     check("payments work even then", payments_work())
-    sh("settings delete global points_refuse")
+    sh("settings delete global sim_page_stubborn")
     fresh_log()
+    to_top()
     tap("try_again")
     allow()
-    check("trying again works", at_work_until_done("44_try_again"), pressed())
-    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
+    check("trying again works", at_work_until_done("44_try_again") and pressed() == ["SIM 1 off"], pressed())
 
     # The user sees what the app wants to be allowed, and changes their mind.
     open_app()
@@ -1069,12 +1115,10 @@ def permission():
     fresh_log()
     tap("try_again")
     allow()
-    check("it can be made up for", at_work_until_done("46_carry_on") and pressed() == WAY_BACK, pressed())
+    check("it can be made up for", at_work_until_done("46_carry_on") and pressed() == ["SIM 1 on"], pressed())
     check("everyone can call again", wait_for(text="Everyone can reach you"), screen_text())
     check("and payments work", payments_work())
-    sh("settings delete global points_look")
-    sim_tool("name", "T-Mobile")
-    adb("uninstall", SIM_PAGE)
+    without_jio()
     tap("mode_busy")
 
 
@@ -1084,13 +1128,20 @@ def update():
     check("the version before installs", "Success" in install(os.environ.get("OLD_APK") or sys.argv[1]))
     for permission in ("READ_PHONE_STATE", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{permission}")
+    with_jio()
+    fresh_log()
     open_app()
     pause(5)  # Android needs a moment to notice that the new app has such a service.
     allow_accessibility()
     runs = lambda: "label=Sanjoy" in sh("dumpsys accessibility | grep -A6 'Bound services'")
     check("Android runs its accessibility service", wait_until(runs, 30), sh("dumpsys accessibility | grep -A6 'Bound services'"))
+    is_12 = "versionName=1.2" in sh(f"dumpsys package {PKG} | grep versionName")
+    if is_12:
+        to_top()
+        tap("mode_not_reachable")
+        tap("switch_calls")
+        check("version 1.2 sets its access point", at_work_until_done("39_with_12") and "APN select Quiet" in pressed(), pressed())
     sh("input keyevent HOME")
-    install(make_samsung_pages())
     check("this version installs over it", "Success" in install(sys.argv[1]))
     check("Android runs its service again", wait_until(runs, 40), sh("dumpsys accessibility | grep -A6 'Bound services'"))
     check("as long as that is so, payments do not work", not payments_work())
@@ -1098,135 +1149,26 @@ def update():
     check("then payments work", payments_work())
 
     choose_shortcut()
-    sim_tool("name", "Jio")
     fresh_log()
     open_app()
     to_top()
-    tap("mode_not_reachable")
-    switch_calls()
+    if is_12:
+        check("it says what is left to do", wait_for(text="Jio's old access point is not back yet"), screen_text())
+        tap("try_again")
+        allow()
+    else:
+        tap("mode_not_reachable")
+        switch_calls()
     check("\"Not reachable\" works", at_work_until_done("40_updated"), pressed())
-    check("every press was needed and right", [l.split(" {")[0] for l in pressed()] == WAY_THERE, pressed())
-    check("it does not claim that nobody can call", wait_for(text="Jio is set to not reachable"), screen_text())
-    shot("41_may_ring")
-    tap("fix_role")
-    wait_for(text="(?i)caller id")
-    tap(text="^Sanjoy ingti sleep$", scroll=False)
-    pause(1)
-    tap(text="(?i)set as default", scroll=False)
-    wait_for(text="(?i)access your contacts")
-    tap("permission_allow_button", scroll=False)
-    check("once it may decline calls, it says that they are stopped", wait_for(text="Phone calls are stopped"), screen_text())
-    check("Jio is still set to not reachable", wait_for(text="Jio has reconnected"), screen_text())
+    check("every press was needed and right",
+          pressed() == ["APN select Jio 4G", "APN delete Quiet"] * is_12 + ["SIM 1 off"], pressed())
+    check("it says that Jio is off", wait_for(text="The Jio SIM is off"), screen_text())
     fresh_log()
+    open_app()
     switch_calls()
-    check("everything is put back", at_work_until_done("42_back") and pressed() == WAY_BACK, pressed())
+    check("everything is put back", at_work_until_done("42_back") and pressed() == ["SIM 1 on"], pressed())
     check("everyone can call again", wait_for(text="Everyone can reach you"), screen_text())
-    sim_tool("name", "T-Mobile")
-    adb("uninstall", SIM_PAGE)
-
-
-def rows(uri, columns, where=""):
-    found = sh(f"content query --uri content://telephony/carriers{uri} --projection {':'.join(columns)}"
-               + (f" --where \"{where}\"" if where else ""))
-    return [dict(zip(columns, re.findall(r"(?:^| )\w+=(.*?)(?=, \w+=|$)", line)))
-            for line in found.splitlines() if line.startswith("Row:")]
-
-
-@section("What Android itself makes of such an access point")
-def the_trick():
-    """The heart of "Not reachable", with Android's real access points and connections and without this app."""
-    make_samsung_pages()
-    columns = ["_id", "name", "apn", "type", "mmsc", "numeric", "mcc", "mnc", "protocol", "roaming_protocol"]
-    prefer = f"/preferapn/subId/{sims()[0][0]}"
-    first = rows(prefer, columns) or rows("/current", columns)
-    print("  the virtual phone's own:", *first, flush=True)
-    numbers = {c: first[0][c] for c in ("numeric", "mcc", "mnc")}
-    everything = lambda: rows("", columns, f"numeric='{numbers['numeric']}'")
-
-    def add(name, apn, kind, **more):
-        values = {"name": name, "apn": apn, "type": kind, "protocol": "IPV4V6", "roaming_protocol": "IPV4V6", **numbers, **more}
-        said = sh("content insert --uri content://telephony/carriers " + " ".join("--bind " + shlex.quote(f"{k}:s:{v}") for k, v in values.items()))
-        found = [row for row in everything() if row["name"] == name]
-        print(f"  added {name}: {said[-300:] or 'ok'} {found}", flush=True)
-        return found[0]["_id"] if found else None
-
-    def select(number):
-        said = sh(f"content update --uri content://telephony/carriers{prefer} --bind apn_id:l:{number}")
-        print(f"  selected {number}: {said or 'ok'} {[row['name'] for row in rows(prefer, columns)]}", flush=True)
-
-    def told():
-        return sh("cat /data/local/tmp/calls.txt")
-
-    def connections():
-        """The number of the connection for internet and that for calls."""
-        now = {}
-        for what, how, network in re.findall(r"^(\w+) (on|lost) (\d+)", told(), re.M):
-            if how == "on":
-                now[what] = network
-            elif now.get(what) == network:
-                now.pop(what)
-        return now.get("internet"), now.get("calls")
-
-    def anew(what):
-        """
-        The SIM connects anew. Here by flight mode, because the virtual SIM does not really go off.
-
-        Returns the names of the access points that Android has used, and whether calls are bound to the
-        internet connection.
-        """
-        sh("cmd connectivity airplane-mode enable")
-        pause(6)
-        since = sh("date '+%m-%d %H:%M:%S.000'")
-        sh("cmd connectivity airplane-mode disable")
-        wait_until(lambda: connections()[0], 60)
-        pause(15)
-        radio = adb("logcat", "-b", "radio", "-d", "-T", since, timeout=120)
-        used = set(re.findall(r"Creating data network on WWAN with \[DataProfile=\[ApnSetting\] (.*?), \d+,", radio))
-        internet, calls = connections()
-        print(f"  {what}: used {used}, internet and calls are on", (internet, calls), flush=True)
-        return used, bool(internet) and internet == calls
-
-    # The virtual phone's own access point is for everything. A Jio SIM has one for internet and one for calls.
-    jio = add("Jio 4G", "jionet", "default,supl,ia")
-    calls = add("Jio calls", "ims", "ims")
-    select(jio)
-    for row in first:
-        sh(f"content delete --uri content://telephony/carriers/{row['_id']}")
-    print("  all:", *everything(), sep="\n    ", flush=True)
-
-    sh("rm -f /data/local/tmp/calls.txt; touch /data/local/tmp/calls.txt; chmod 666 /data/local/tmp/calls.txt")
-    subprocess.Popen(["adb", "shell", f"su 1000 sh -c 'CLASSPATH={TOOLS} app_process / CallsNetwork 900' "
-                      "> /data/local/tmp/calls.txt 2>&1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    pause(5)
-    # The virtual phone's network turns the connection for calls down. What counts is what Android asks for.
-    normal = ({"Jio 4G", "Jio calls"}, False)
-    before = anew("the way it is with Jio")
-    check("before: calls get a connection of their own", before == normal, (before, told()[-600:]))
-
-    quiet = add("Quiet", "jionet", "default,supl,ims", mmsc="quiet")
-    check("the new access point stands next to the old one",
-          quiet and {jio, calls, quiet} == {row["_id"] for row in everything()}, everything())
-    select(quiet)
-    pause(12)
-    print("  selected, but not connected anew: internet and calls are on", connections(), flush=True)
-    now = anew("connected anew")
-    check("connected anew, calls are bound to the internet connection", now == ({"Quiet"}, True), (now, told()[-600:]))
-
-    select(jio)
-    tries = [anew(f"put back, but Quiet is still on the list, try {i}")[0] for i in (1, 2, 3)]
-    check("a leftover would get in the way of calls now and then, so it has to go", any("Quiet" in used for used in tries), tries)
-    sh(f"content delete --uri content://telephony/carriers/{quiet}")
-    now = anew("deleted")
-    check("deleted, calls get a connection of their own again", now == normal, (now, told()[-600:]))
-    check("the list is as it was", {jio, calls} == {row["_id"] for row in everything()}, everything())
-
-    # Why the extra detail is needed.
-    add("Quiet", "jionet", "default,supl,ims")
-    check("without the MMSC it would swallow the old one",
-          "Jio 4G" not in [row["name"] for row in everything()] and len(everything()) == 2, everything())
-    with open(f"{OUT}/radio.txt", "w") as f:
-        f.write(adb("logcat", "-b", "radio", "-d", timeout=120))
-    sh("pkill -f CallsNetwork; content delete --uri content://telephony/carriers/restore")
+    without_jio()
 
 
 @section("Coming from version 1.0 with a divert")
@@ -1308,8 +1250,8 @@ def pictures():
     check("the debug build installs", "Success" in install(sys.argv[2]))
     scenes = ("home both_busy contacts_ring role_lost second_profile off_ready off_working off_done "
               "off_stuck off_busy_meanwhile back_working back_stuck back_waiting back_done sims_unknown "
-              "quiet_ready quiet_working quiet_done quiet_others_ring quiet_call_came_in quiet_stuck "
-              "quiet_refused quiet_not_reconnected reachable_working reachable_stuck reachable_not_reconnected "
+              "jio_ready jio_working jio_done jio_others_ring jio_no_internet jio_only jio_stuck jio_cleaning "
+              "jio_not_cleaned jio_back jio_back_cleaning "
               "old_divert allow_phone allow allow_shortcut allow_back allow_restricted").split()
     for scene in scenes:
         sh(f"am start -W -S -n {PKG}.debug/{PKG}.PreviewActivity --es scene {scene}")
@@ -1337,7 +1279,8 @@ def main():
     os.makedirs(OUT)
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
-             set_up, android_page, samsung_page, points_16, points_15, permission, the_trick, shapes, takeover, old_divert, update,
+             set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission, shapes, takeover, old_divert,
+             update,
              pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:

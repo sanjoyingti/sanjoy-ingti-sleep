@@ -37,7 +37,7 @@ class PreviewActivity : ComponentActivity() {
         comingBack = false,
         trouble = null,
         oldPoint = "Jio 4G",
-        jioCallAt = null,
+        internetOver = "Airtel",
         oldDiverts = emptyList(),
         problem = null,
     )
@@ -60,23 +60,29 @@ class PreviewActivity : ComponentActivity() {
         callsNow = if (jio && airtel) CallsNow.RINGING else CallsNow.NOT_BACK,
     )
 
-    private fun quiet(point: QuietPoint, reconnect: Boolean, working: Boolean) = base.copy(
+    private val names = mapOf(0 to "Jio", 1 to "Airtel")
+
+    private fun jio(off: Boolean, working: Boolean, point: QuietPoint = QuietPoint.GONE) = base.copy(
         appsOn = true,
         appsSettled = true,
         callsOn = true,
         mode = CallMode.NOT_REACHABLE,
         steps = Steps.of(
-            State(callsStopped = true, callMode = CallMode.NOT_REACHABLE, quietPoint = point, reconnect = reconnect),
-            sims(jio = true, airtel = true),
+            State(callsStopped = true, callMode = CallMode.NOT_REACHABLE, lineNames = names, quietPoint = point),
+            sims(jio = !off, airtel = true),
             working,
         ),
         callsNow = CallsNow.STOPPED,
     )
 
-    private fun reachable(point: QuietPoint, working: Boolean) = base.copy(
+    private fun jioBack(working: Boolean, point: QuietPoint = QuietPoint.GONE) = base.copy(
         mode = CallMode.NOT_REACHABLE,
         comingBack = true,
-        steps = Steps.of(State(quietPoint = point, reconnect = true), sims(jio = true, airtel = true), working),
+        steps = Steps.of(
+            State(simsOff = listOf(0).takeIf { point == QuietPoint.GONE }.orEmpty(), lineNames = names, quietPoint = point),
+            sims(jio = point != QuietPoint.GONE, airtel = true),
+            working,
+        ),
         callsNow = CallsNow.NOT_BACK,
     )
 
@@ -95,9 +101,11 @@ class PreviewActivity : ComponentActivity() {
                         canPress = false,
                         hasShortcut = scene in setOf("allow_shortcut", "allow_back"),
                         cameBackWithout = scene == "allow_restricted",
+                        byHand = if (scene == "allow_back") "switch Jio on" else "switch Jio off",
                         onAllowPhone = {},
                         onOpenAccessibility = {},
                         onOpenAppInfo = {},
+                        onByHand = {},
                         onBack = {},
                     )
                 }
@@ -124,22 +132,17 @@ class PreviewActivity : ComponentActivity() {
         "back_stuck" -> back(jio = false, airtel = false, working = false).copy(trouble = trouble(0, Why.NO_PAGE))
         "back_waiting" -> back(jio = false, airtel = false, working = false)
         "back_done" -> back(jio = true, airtel = true, working = false)
-        "quiet_ready" -> base.copy(mode = CallMode.NOT_REACHABLE)
-        "quiet_working" -> quiet(QuietPoint.TOUCHED, reconnect = false, working = true)
-            .copy(isCallerIdApp = false, callsNow = CallsNow.RINGING)
-        "quiet_done" -> quiet(QuietPoint.SELECTED, reconnect = false, working = false)
-        "quiet_others_ring" -> quiet(QuietPoint.SELECTED, reconnect = false, working = false)
-            .copy(isCallerIdApp = false, callsNow = CallsNow.MAY_RING)
-        "quiet_call_came_in" -> quiet(QuietPoint.SELECTED, reconnect = false, working = false).copy(jioCallAt = "at 8:15 PM")
-        "quiet_stuck" -> quiet(QuietPoint.TOUCHED, reconnect = false, working = false)
-            .copy(trouble = trouble(0, Why.STUCK, "add"))
-        "quiet_refused" -> quiet(QuietPoint.TOUCHED, reconnect = false, working = false)
-            .copy(trouble = trouble(0, Why.REFUSED, "Carrier does not allow adding APNs of type ims."))
-        "quiet_not_reconnected" -> quiet(QuietPoint.SELECTED, reconnect = true, working = false)
-            .copy(trouble = trouble(1, Why.NO_CHANGE))
-        "reachable_working" -> reachable(QuietPoint.SELECTED, working = true)
-        "reachable_stuck" -> reachable(QuietPoint.SELECTED, working = false).copy(trouble = trouble(0, Why.STUCK, "delete"))
-        "reachable_not_reconnected" -> reachable(QuietPoint.GONE, working = false).copy(trouble = trouble(0, Why.NO_CHANGE))
+        "jio_ready" -> base.copy(mode = CallMode.NOT_REACHABLE)
+        "jio_working" -> jio(off = false, working = true).copy(isCallerIdApp = false, callsNow = CallsNow.RINGING)
+        "jio_done" -> jio(off = true, working = false)
+        "jio_others_ring" -> jio(off = true, working = false).copy(isCallerIdApp = false, callsNow = CallsNow.OTHERS_RING)
+        "jio_no_internet" -> jio(off = true, working = false).copy(internetOver = null, lacksInternet = true)
+        "jio_only" -> jio(off = true, working = false).copy(others = emptyList(), internetOver = null)
+        "jio_stuck" -> jio(off = false, working = false).copy(trouble = trouble(0, Why.NO_CHANGE))
+        "jio_cleaning" -> jio(off = false, working = true, QuietPoint.SELECTED)
+        "jio_not_cleaned" -> jio(off = false, working = false, QuietPoint.SELECTED).copy(trouble = trouble(0, Why.STUCK, "delete"))
+        "jio_back" -> jioBack(working = true)
+        "jio_back_cleaning" -> jioBack(working = false, QuietPoint.SELECTED)
         "sims_unknown" -> off(jio = true, airtel = true, working = false).copy(steps = emptyList())
         "old_divert" -> base.copy(mode = CallMode.SWITCHED_OFF, oldDiverts = listOf("Airtel"))
         else -> base

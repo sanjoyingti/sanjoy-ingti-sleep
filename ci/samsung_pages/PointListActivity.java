@@ -23,6 +23,7 @@ public class PointListActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().getBooleanExtra("left", false)) Points.leaveQuiet();
         // Somebody has typed in the access point by hand, and Android has mixed it into Jio's own.
         if (getIntent().getBooleanExtra("swallowed", false)) {
             Points.reset(true);

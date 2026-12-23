@@ -23,8 +23,8 @@ data class SimStep(val line: Line, val turnOn: Boolean, override val underWay: B
     override val done: Boolean get() = line.on == turnOn
 }
 
-/** @property use the app's own access point is wanted, or else the one that was there before. */
-data class PointStep(val use: Boolean, override val done: Boolean, override val underWay: Boolean) : Step
+/** The access point that version 1.2 made goes, and the one from before comes back. */
+data class PointStep(override val done: Boolean, override val underWay: Boolean) : Step
 
 /** The Jio SIM connects anew, because it only goes by another access point from then on. */
 data class ReconnectStep(override val done: Boolean, override val underWay: Boolean) : Step
@@ -33,32 +33,27 @@ data class ReconnectStep(override val done: Boolean, override val underWay: Bool
 object Steps {
 
     /** @param lines empty when the app may not look at the SIMs. */
-    fun of(state: State, lines: List<Line>, underWay: Boolean): List<Step> = when {
-        lines.isEmpty() -> emptyList()
-        state.wantsSimsOff -> pointBack(state, underWay) + lines.map { SimStep(it, turnOn = false, underWay) }
-        state.wantsQuiet -> {
-            val isSelected = state.quietPoint == QuietPoint.SELECTED
-            listOf(PointStep(use = true, isSelected, underWay)) + simsBack(state, lines, underWay).ifEmpty {
-                listOf(ReconnectStep(isSelected && !state.reconnect, underWay))
-            }
-        }
-        else -> pointBack(state, underWay) + when {
-            state.quietPoint != QuietPoint.GONE || state.reconnect -> listOf(ReconnectStep(done = false, underWay))
-            else -> simsBack(state, lines, underWay)
-        }
+    fun of(state: State, lines: List<Line>, underWay: Boolean): List<Step> {
+        if (lines.isEmpty()) return emptyList()
+        val hasPoint = state.quietPoint != QuietPoint.GONE
+        val off = Plan.wantedOff(state, lines.map { it.slot })
+        // Only the SIMs the app switched off come back. One that was off before stays off.
+        val on = Plan.wantedOn(state).filter { it !in off }
+
+        val point = if (hasPoint || state.reconnect) listOf(PointStep(done = !hasPoint, underWay)) else emptyList()
+        if (off.isEmpty() && point.isNotEmpty()) return point + ReconnectStep(done = false, underWay)
+        return point +
+            lines.filter { it.slot in off }.map { SimStep(it, turnOn = false, underWay) } +
+            lines.filter { it.slot in on }.map { SimStep(it, turnOn = true, underWay) }
     }
 
-    private fun pointBack(state: State, underWay: Boolean): List<Step> =
-        if (state.quietPoint == QuietPoint.GONE && !state.reconnect) emptyList()
-        else listOf(PointStep(use = false, done = state.quietPoint == QuietPoint.GONE, underWay))
-
-    /** Only the SIMs the app switched off. One that was off before stays off. */
-    private fun simsBack(state: State, lines: List<Line>, underWay: Boolean): List<SimStep> =
-        lines.filter { it.slot in state.simsOff }.map { SimStep(it, turnOn = true, underWay) }
-
     /**
-     * The mobile data SIM goes off last and comes back first. While it is the only SIM that is on,
-     * Android has no reason to give its jobs to the other one.
+     * The mobile data SIM goes off last. While it is the only SIM that is on, Android has no reason to give
+     * its jobs to the other one.
      */
-    fun orderOff(on: Collection<Int>, dataSlot: Int?): List<Int> = on.sorted().sortedBy { it == dataSlot }
+    fun orderOff(slots: Collection<Int>, dataSlot: Int?): List<Int> = slots.sorted().sortedBy { it == dataSlot }
+
+    /** And it comes back first, for the same reason. */
+    fun orderOn(slots: Collection<Int>, dataSlot: Int?): List<Int> =
+        slots.toSet().sorted().sortedByDescending { it == dataSlot }
 }

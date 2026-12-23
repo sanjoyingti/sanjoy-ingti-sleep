@@ -1,6 +1,5 @@
 package com.sanjoyingti.sleep
 
-import com.sanjoyingti.sleep.calls.AccessPoint
 import com.sanjoyingti.sleep.calls.AccessPointPage
 import com.sanjoyingti.sleep.calls.AccessPointPhone
 import com.sanjoyingti.sleep.calls.AccessPointPresser
@@ -37,7 +36,6 @@ private class PretendPages(
     private val asksBeforeDeleting: Boolean = false,
     /** The page "Mobile networks" comes first. */
     private val startsFurtherUp: Boolean = false,
-    private val refusal: String? = null,
     /** The buttons of a question do not have Android's own names. */
     private val namesButtons: Boolean = true,
     /** Every page offers to scroll, although there is nothing to scroll to. */
@@ -46,19 +44,13 @@ private class PretendPages(
     private val hasRows: Boolean = true,
     /** Questions open on the form itself and not in a window above it. */
     private val sameWindow: Boolean = false,
-    /** How this phone writes "IPv4/IPv6". */
-    private val both: String = "IPv4/IPv6",
-    /** The form does not know the numbers of the network. */
-    private val knowsNetwork: Boolean = true,
     /** A page only reacts to a finger, not to the way a screen reader presses. */
     private val wantsFinger: Boolean = false,
     /** Something is in the way of fingers. */
     private val stopsFinger: Boolean = false,
     /** Now and then a look at the page misses parts of it, or all of it. */
     private val flicker: Random? = null,
-    /** Android mixes entries that differ in nothing but name and type. */
-    private val mixes: Boolean = true,
-    val jio: MutableList<Entry> = mutableListOf(jioEntry(on = true)),
+    val jio: MutableList<Entry> = mutableListOf(jioEntry(on = false), quiet(on = true)),
 ) : AccessPointPhone {
 
     data class Entry(val fields: MutableMap<String, String>, var on: Boolean = false) {
@@ -70,7 +62,6 @@ private class PretendPages(
     )
     val wrong = mutableListOf<String>()
     val history = mutableListOf<String>()
-    val touched = mutableListOf<String>()
     var timesSelecting = 0
 
     private var clock = 0L
@@ -90,10 +81,8 @@ private class PretendPages(
 
     private sealed interface Popup {
         data class Text(val field: String) : Popup
-        data class Choices(val field: String, val choices: List<String>) : Popup
         data class Menu(val items: List<String>) : Popup
         data class Question(val words: String, val yes: () -> Unit) : Popup
-        data class Notice(val words: String) : Popup
     }
 
     override fun now() = clock
@@ -105,10 +94,6 @@ private class PretendPages(
             due -= next
             next.second()
         }
-    }
-
-    override fun touching(selected: String) {
-        touched += selected
     }
 
     override fun selecting() {
@@ -178,9 +163,7 @@ private class PretendPages(
     private fun drawList(window: Int) {
         add(label = "Navigate up", window = window, y = 200, x = 20, width = 100) { wrong += "Navigate up" }
         add("Access Point Names", window = window, y = 200, x = 140)
-        add(label = "Add".takeIf { icons }, window = window, y = 200, x = 1150, width = 110) {
-            later { form = blank(); editing = null; top = 0; listTop = 0 }
-        }
+        add(label = "Add".takeIf { icons }, window = window, y = 200, x = 1150, width = 110) { wrong += "Add" }
         add(label = "More options", window = window, y = 200, x = 1270, width = 110) {
             later { popup = Popup.Menu(listOf("Reset to default")) }
         }
@@ -205,19 +188,15 @@ private class PretendPages(
         }
     }
 
-    private fun blank() = mutableMapOf("APN protocol" to "IPv4").apply {
-        if (knowsNetwork) putAll(mapOf("MCC" to "405", "MNC" to "857"))
-    }
-
     private fun drawForm(window: Int, fields: MutableMap<String, String>) {
         add("Edit access point", window = window, y = 200)
         if (look == Look.ANDROID_15) {
             add(label = "More options", window = window, y = 200, x = 1270, width = 110) {
-                later { popup = Popup.Menu(listOfNotNull("Delete APN".takeIf { editing != null && canDelete }, "Save", "Discard")) }
+                later { popup = Popup.Menu(listOfNotNull("Delete APN".takeIf { canDelete }, "Save", "Discard")) }
             }
         } else {
             add("Cancel", window = window, y = 2900) { wrong += "Cancel" }
-            if (editing != null && canDelete) add("Delete", window = window, y = 2900, x = 500, width = 200) { delete() }
+            if (canDelete) add("Delete", window = window, y = 2900, x = 500, width = 200) { delete() }
             add("Save", window = window, y = 2900, x = 800, enabled = fields["Name"] != null && fields["APN"] != null) { save() }
         }
         val more = top < FIELDS.size - ROWS
@@ -234,11 +213,8 @@ private class PretendPages(
 
     private fun open(field: String) = later {
         typed = form?.get(field).orEmpty()
-        popup = when (field) {
-            "APN protocol" -> Popup.Choices(field, listOf("IPv4", "IPv6", both))
-            in OURS -> Popup.Text(field)
-            else -> Popup.Text(field).also { wrong += field }
-        }
+        if (field != "APN type") wrong += field
+        popup = Popup.Text(field)
     }
 
     private fun draw(popup: Popup) {
@@ -252,15 +228,6 @@ private class PretendPages(
                     val text = typed
                     later { close(); if (text.isEmpty()) form?.remove(popup.field) else form?.set(popup.field, text) }
                 }
-            }
-            is Popup.Choices -> {
-                add(popup.field, window = 0, y = 1900)
-                popup.choices.forEachIndexed { i, choice ->
-                    add(choice, window = 0, y = 2050 + 150 * i, isSwitch = true, checked = form?.get(popup.field) == choice) {
-                        later { close(); form?.set(popup.field, choice) }
-                    }
-                }
-                add("Cancel", id = "android:id/button2", window = 0, y = 2600) { wrong += "Cancel" }
             }
             is Popup.Menu -> popup.items.forEachIndexed { i, item ->
                 add(item, window = 0, y = 300 + 150 * i, x = 900) {
@@ -286,33 +253,15 @@ private class PretendPages(
                     later { close(); popup.yes() }
                 }
             }
-            is Popup.Notice -> {
-                add("Attention", window = 0, y = 1900)
-                add(popup.words, window = 0, y = 2000)
-                add("OK", id = "android:id/button1", window = 0, y = 2300) { later(close) }
-            }
         }
     }
 
     private fun save() = later {
         val fields = form ?: return@later
-        when {
-            refusal != null -> popup = Popup.Notice(refusal)
-            fields["MCC"]?.length != 3 -> popup = Popup.Notice("MCC field must be 3 digits.")
-            else -> {
-                val twin = list.firstOrNull { it !== editing && mixes && it.sameAs(fields) }
-                val entry = editing ?: twin ?: Entry(mutableMapOf()).also { list += it }
-                if (editing != null && twin != null) list -= twin
-                entry.fields.clear()
-                entry.fields += fields
-                history += "save ${entry.name}"
-                form = null
-            }
-        }
+        editing!!.fields += fields
+        history += "save ${editing!!.name}"
+        form = null
     }
-
-    private fun Entry.sameAs(other: Map<String, String>) =
-        (UNIQUE + "APN protocol").all { fields[it].orEmpty() == other[it].orEmpty() }
 
     private fun delete() {
         val remove = {
@@ -332,8 +281,6 @@ private class PretendPages(
             "Name", "APN", "Proxy", "Port", "Username", "Password", "Server", "MMSC", "MMS proxy", "MMS port", "MCC", "MNC",
             "Authentication type", "APN type", "APN protocol", "APN roaming protocol", "Enable/disable APN", "Bearer",
         )
-        val OURS = setOf("Name", "APN", "MMSC", "MCC", "MNC", "APN type")
-        val UNIQUE = listOf("APN", "Proxy", "Port", "MMSC", "MMS proxy", "MMS port", "MCC", "MNC")
 
         fun jioEntry(on: Boolean) = Entry(
             mutableMapOf(
@@ -343,10 +290,12 @@ private class PretendPages(
             on,
         )
 
-        fun quiet(on: Boolean, vararg change: Pair<String, String?>) = Entry(
-            (AccessPoint.QUIET.fields + mapOf("MCC" to "405", "MNC" to "857")).toMutableMap().apply {
-                change.forEach { (field, value) -> if (value == null) remove(field) else put(field, value) }
-            },
+        /** The way version 1.2 has made it. */
+        fun quiet(on: Boolean) = Entry(
+            mutableMapOf(
+                "Name" to "Quiet", "APN" to "jionet", "MMSC" to "http://quiet", "MCC" to "405", "MNC" to "857",
+                "APN type" to "default,supl,ims", "APN protocol" to "IPv4/IPv6",
+            ),
             on,
         )
     }
@@ -355,42 +304,26 @@ private class PretendPages(
 class AccessPointPresserTest {
 
     private val labels = mapOf(0 to setOf("Jio"), 1 to setOf("Airtel", "Airtel 4G"))
-    private val network = mapOf("MCC" to "405", "MNC" to "857")
-
-    private fun PretendPages.use(): Trouble? =
-        runBlocking { AccessPointPresser(this@use, 0, labels, network).use(AccessPoint.QUIET) }
 
     private fun PretendPages.drop(before: String = "Jio 4G"): Trouble? =
-        runBlocking { AccessPointPresser(this@drop, 0, labels, network).drop(AccessPoint.QUIET, before) }
+        runBlocking { AccessPointPresser(this@drop, 0, labels).drop(before) }
 
     private fun PretendPages.on() = jio.filter { it.on }.map { it.name }
 
-    private fun assertQuietIsRight(phone: PretendPages) {
-        assertEquals(listOf("Quiet"), phone.on())
-        val quiet = phone.jio.single { it.name == "Quiet" }.fields
-        assertEquals("jionet", quiet["APN"])
-        assertEquals("default,supl,ims", quiet["APN type"])
-        assertEquals("IPv4/IPv6", quiet["APN protocol"])
-        assertEquals("405" to "857", quiet["MCC"] to quiet["MNC"])
-        assertEquals("the phone's own entry was changed", PretendPages.jioEntry(on = false), phone.jio.single { it.name == "Jio 4G" })
-        assertEquals(emptyList<String>(), phone.wrong)
+    private fun assertCleanedUp(phone: PretendPages, name: String = "") {
+        assertEquals(name, listOf(PretendPages.jioEntry(on = true)), phone.jio)
+        assertEquals(name, emptyList<String>(), phone.wrong)
     }
 
     @Test
-    fun `it makes the entry, selects it, and later leaves everything as it was`() {
+    fun `it selects the old entry and deletes its own`() {
         for (look in Look.entries) {
             val phone = PretendPages(look)
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
-            assertEquals(setOf("Jio 4G"), phone.touched.toSet())
-            assertEquals(listOf("save Quiet", "select Quiet"), phone.history)
-            assertTrue("$look took ${phone.now()} ms", phone.now() < 40_000)
-
             assertNull(phone.drop())
-            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
-            assertEquals(listOf("save Quiet", "select Quiet", "select Jio 4G", "delete Quiet"), phone.history)
-            assertEquals(2, phone.timesSelecting)
-            assertEquals(emptyList<String>(), phone.wrong)
+            assertCleanedUp(phone)
+            assertEquals(listOf("select Jio 4G", "delete Quiet"), phone.history)
+            assertEquals(1, phone.timesSelecting)
+            assertTrue("$look took ${phone.now()} ms", phone.now() < 25_000)
         }
     }
 
@@ -403,11 +336,8 @@ class AccessPointPresserTest {
             PretendPages(look, stopsFinger = true),
             PretendPages(look, icons = false),
         )) {
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
             assertNull(phone.drop())
-            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
-            assertEquals(emptyList<String>(), phone.wrong)
+            assertCleanedUp(phone)
         }
     }
 
@@ -416,57 +346,33 @@ class AccessPointPresserTest {
         for (look in Look.entries) {
             val phone = PretendPages(look, tabs = true)
             val airtel = phone.airtel.map { it.copy() }
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
             assertNull(phone.drop())
+            assertCleanedUp(phone)
             assertEquals(airtel, phone.airtel)
-            assertEquals(emptyList<String>(), phone.wrong)
         }
     }
 
     @Test
     fun `it finds the list from the page Mobile networks`() {
         val phone = PretendPages(startsFurtherUp = true)
-        assertNull(phone.use())
-        assertQuietIsRight(phone)
-    }
-
-    @Test
-    fun `it fills in the numbers of the network when the phone does not`() {
-        val phone = PretendPages(knowsNetwork = false)
-        assertNull(phone.use())
-        assertQuietIsRight(phone)
-    }
-
-    @Test
-    fun `an entry typed in by hand is put right`() {
-        for (look in Look.entries) {
-            val typo = PretendPages.quiet(on = false, "APN type" to "default,supl,imz", "MMSC" to null, "APN protocol" to "IPv4")
-            val phone = PretendPages(look, jio = mutableListOf(PretendPages.jioEntry(on = true), typo))
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
-            assertEquals("http://quiet", phone.jio.single { it.on }.fields["MMSC"])
-        }
+        assertNull(phone.drop())
+        assertCleanedUp(phone)
     }
 
     @Test
     fun `when the phone's own entry was swallowed, it comes back in the end`() {
         for (look in Look.entries) {
-            // By hand and without the extra detail, Android would have mixed the two.
-            val phone = PretendPages(look, jio = mutableListOf(PretendPages.quiet(on = true, "MMSC" to null)))
-            assertNull(phone.use())
-            assertEquals(listOf("Quiet"), phone.on())
+            // Typed in by hand, without the extra detail, Android has mixed the two.
+            val phone = PretendPages(look, jio = mutableListOf(PretendPages.quiet(on = true)))
             assertNull(phone.drop(before = ""))
-            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
+            assertCleanedUp(phone)
             assertTrue("reset" in phone.history)
-            assertEquals(emptyList<String>(), phone.wrong)
         }
     }
 
     @Test
     fun `the list is never reset while there is another entry`() {
         val phone = PretendPages(Look.ANDROID_15)
-        assertNull(phone.use())
         assertNull(phone.drop(before = "gone meanwhile"))
         assertFalse("reset" in phone.history)
         assertEquals(listOf("Jio 4G"), phone.on())
@@ -474,16 +380,16 @@ class AccessPointPresserTest {
 
     @Test
     fun `where nothing can be deleted, the entry stops claiming to be for calls`() {
-        for (look in Look.entries) {
-            val phone = PretendPages(look, canDelete = false)
-            assertNull(phone.use())
+        for (look in Look.entries) for (same in listOf(true, false)) {
+            val phone = PretendPages(look, canDelete = false, sameWindow = same)
             assertNull(phone.drop())
             assertEquals(listOf("Jio 4G"), phone.on())
             assertEquals("default,supl", phone.jio.single { it.name == "Quiet" }.fields["APN type"])
+            assertEquals(emptyList<String>(), phone.wrong)
 
-            // And the next time it is used again.
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
+            // Once is enough.
+            assertNull(phone.drop())
+            assertEquals(listOf("Jio 4G"), phone.on())
         }
     }
 
@@ -491,27 +397,17 @@ class AccessPointPresserTest {
     fun `it agrees when the phone asks before deleting`() {
         for (look in Look.entries) for (names in listOf(true, false)) {
             val phone = PretendPages(look, asksBeforeDeleting = true, namesButtons = names)
-            assertNull(phone.use())
             assertNull(phone.drop())
-            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
+            assertCleanedUp(phone)
         }
     }
 
     @Test
     fun `nothing is done when everything is already as it should be`() {
-        val phone = PretendPages()
+        val phone = PretendPages(jio = mutableListOf(PretendPages.jioEntry(on = true)))
         assertNull(phone.drop())
         assertEquals(emptyList<String>(), phone.history)
         assertEquals(0, phone.timesSelecting)
-    }
-
-    @Test
-    fun `the phone's refusal is passed on in its own words`() {
-        val phone = PretendPages(refusal = "Carrier does not allow adding APNs of type ims.")
-        val trouble = phone.use()
-        assertEquals(Why.REFUSED, trouble?.why)
-        assertEquals("Carrier does not allow adding APNs of type ims.", trouble?.at)
-        assertEquals(listOf("Jio 4G"), phone.on())
     }
 
     @Test
@@ -519,18 +415,19 @@ class AccessPointPresserTest {
         val phone = PretendPages(jio = mutableListOf(
             PretendPages.Entry(mutableMapOf("Name" to "Airtel Internet", "APN" to "airtelgprs.com"), on = true),
         ))
-        assertEquals(Why.OTHER_SIM, phone.use()?.why)
-        assertEquals(emptyList<String>(), phone.history + phone.wrong + phone.touched)
+        assertEquals(Why.OTHER_SIM, phone.drop()?.why)
+        assertEquals(emptyList<String>(), phone.history + phone.wrong)
     }
 
     @Test
     fun `looks that miss parts of the page do not lead to anything wrong`() {
         for (look in Look.entries) for (seed in 1..150) {
             val other = PretendPages.Entry(mutableMapOf("Name" to "Mine", "APN" to "mine"))
-            val phone = PretendPages(look, flicker = Random(seed), jio = mutableListOf(PretendPages.jioEntry(on = true), other))
-            assertNull("$look $seed", phone.use())
-            assertQuietIsRight(phone)
-            assertEquals("$look $seed", 3, phone.jio.size)
+            val phone = PretendPages(
+                look,
+                flicker = Random(seed),
+                jio = mutableListOf(PretendPages.jioEntry(on = false), other, PretendPages.quiet(on = true)),
+            )
             assertNull("$look $seed", phone.drop())
             assertEquals("$look $seed", listOf(PretendPages.jioEntry(on = true), other), phone.jio)
             assertFalse("$look $seed", "reset" in phone.history)
@@ -544,27 +441,17 @@ class AccessPointPresserTest {
             PretendPages(look, pretendsToScroll = true),
             PretendPages(look, hasRows = false),
         )) {
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
-            assertTrue("$look took ${phone.now()} ms", phone.now() < 45_000)
             assertNull(phone.drop())
-            assertEquals(listOf(PretendPages.jioEntry(on = true)), phone.jio)
-            assertEquals(emptyList<String>(), phone.wrong)
+            assertCleanedUp(phone)
         }
     }
 
     @Test
-    fun `in a list longer than the screen the entry is found, new or old`() {
+    fun `in a list longer than the screen both entries are found`() {
         for (look in Look.entries) {
-            val others = (1..14).map { i ->
-                PretendPages.Entry(mutableMapOf("Name" to "Test $i", "APN" to "test$i"))
-            }
-            val phone = PretendPages(look, jio = (listOf(PretendPages.jioEntry(on = true)) + others).toMutableList())
-            assertNull(phone.use())
-            assertQuietIsRight(phone)
-            assertEquals(16, phone.jio.size)
-            assertNull(phone.use())
-            assertEquals(16, phone.jio.size)
+            val others = (1..14).map { i -> PretendPages.Entry(mutableMapOf("Name" to "Test $i", "APN" to "test$i")) }
+            val list = listOf(PretendPages.jioEntry(on = false)) + others + PretendPages.quiet(on = true)
+            val phone = PretendPages(look, jio = list.toMutableList())
             assertNull(phone.drop())
             assertEquals(15, phone.jio.size)
             assertEquals(listOf("Jio 4G"), phone.on())
@@ -585,22 +472,8 @@ class AccessPointPresserTest {
     }
 
     @Test
-    fun `it copes with questions on the form itself and with other spellings`() {
-        for (look in Look.entries) {
-            val same = PretendPages(look, sameWindow = true)
-            assertNull(same.use())
-            assertQuietIsRight(same)
-
-            val other = PretendPages(look, both = "IPV4V6")
-            assertNull(other.use())
-            assertEquals("IPV4V6", other.jio.single { it.on }.fields["APN protocol"])
-            assertEquals(emptyList<String>(), other.wrong)
-        }
-    }
-
-    @Test
     fun `a page that never comes is reported, with what is there instead`() {
-        val trouble = PretendPages(opensAfter = 900_000).use()
+        val trouble = PretendPages(opensAfter = 900_000).drop()
         assertEquals(Why.NO_LIST, trouble?.why)
         assertEquals("On the screen: something else", trouble?.page)
     }

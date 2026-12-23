@@ -1,38 +1,27 @@
 package com.sanjoyingti.sleep.calls
 
-import com.sanjoyingti.sleep.calls.AccessPoint.Companion.NAME
-
 interface AccessPointPhone : Phone {
     /** What the pages for access points show, or null while none of them is on the screen. */
     fun accessPointPage(): AccessPointPage?
-
-    /**
-     * The list is about to be changed, so from now on something may have to be put right again.
-     *
-     * @param selected the entry that was selected until then. Empty when there was none.
-     */
-    fun touching(selected: String)
 
     /** Another entry is about to be selected, which the SIM only goes by when it connects anew. */
     fun selecting()
 }
 
 /**
- * Works its way through the phone's pages for access points: looks at what is on the screen, presses the
- * one thing that comes next, and looks again. It does not rely on a press having worked, and it presses
+ * Works its way through the phone's pages for access points to remove [AccessPoint] from them: looks at what
+ * is on the screen, presses the one thing that comes next, and looks again. It does not rely on a press having worked, and it presses
  * nothing on a page that it does not know.
  *
  * To be used once.
  *
  * @param slot the SIM whose access points are meant.
  * @param labels slot to everything a SIM may be called on the page.
- * @param network the numbers of the network, for a phone that does not fill them in by itself.
  */
 class AccessPointPresser(
     private val phone: AccessPointPhone,
     private val slot: Int,
     private val labels: Map<Int, Set<String>>,
-    private val network: Map<String, String> = emptyMap(),
 ) {
 
     private sealed interface Next {
@@ -63,11 +52,10 @@ class AccessPointPresser(
     private var savedAt = LONG_AGO
     private val isSaved: Boolean get() = savedAt != LONG_AGO
 
-    /** The entry that was selected when the list of the right SIM was seen for the first time, or null until then. */
-    private var selected: String? = null
+    /** The list on the page is that of the right SIM. */
+    private var isRightList = false
 
     private val listSearch = Search(times = 1)
-    private val listSearchAfterSaving = Search(times = 1)
     private val goneSearch = Search(times = 2)
     private val oldSearch = Search(times = 2)
     private val formSearch = Search(times = 2)
@@ -90,46 +78,21 @@ class AccessPointPresser(
     private var cannotDelete = false
 
     /**
-     * Makes this entry if it is not there, and selects it.
-     *
-     * @return null once it is selected.
-     */
-    suspend fun use(point: AccessPoint): Trouble? = work { page ->
-        onForm(page, point) ?: onList(page) { entries ->
-            val ours = entries.firstOrNull { it.name == point.name }
-            when {
-                ours == null && !lasts("not there", LOADS_WITHIN) -> Next.Wait
-                ours == null && isSaved -> when {
-                    now - savedAt < SHOWS_UP_WITHIN -> Next.Wait
-                    else -> listSearchAfterSaving.goOn(page) ?: Next.Stop(Why.STUCK, "save")
-                }
-                ours == null -> listSearch.goOn(page)
-                    ?: page.add?.let { press("add", it) { phone.touching(selected.orEmpty()) } }
-                    ?: Next.Wait
-                // One that was there before may be wrong, so it is looked through as well.
-                !isSaved -> press("open ${point.name}", ours.opener) { phone.touching(selected.orEmpty()) }
-                ours.isOn -> Next.Done
-                else -> press("select ${point.name}", ours.button) { phone.selecting() }
-            }
-        }
-    }
-
-    /**
-     * Selects the entry that was there before and deletes this one, or makes it harmless.
+     * Selects the entry that was there before and deletes this app's one, or makes it harmless.
      *
      * @param before the name of the entry that was selected before, if it is known.
      * @return null once that is done.
      */
-    suspend fun drop(point: AccessPoint, before: String): Trouble? = work { page ->
-        (if (cannotDelete) onForm(page, AccessPoint.HARMLESS) else onFormToDelete(page, point)) ?: onList(page) { entries ->
-            val ours = entries.firstOrNull { it.name == point.name }
-            val others = entries.filter { it.name != point.name }
+    suspend fun drop(before: String): Trouble? = work { page ->
+        (if (cannotDelete) onFormToChange(page) else onFormToDelete(page)) ?: onList(page) { entries ->
+            val ours = entries.firstOrNull { it.name == AccessPoint.NAME }
+            val others = entries.filter { it.name != AccessPoint.NAME }
             if (ours != null && ours.isOn) needsOld = true
             if (others.any { it.isOn }) needsOld = false
             when {
                 now - removedAt < SETTLES_WITHIN -> Next.Wait
                 needsOld -> selectOld(page, others, before)
-                ours != null && !isSaved -> press("open ${point.name}", ours.opener)
+                ours != null && !isSaved -> press("open ${ours.name}", ours.opener)
                 others.any { it.isOn } -> if (ours == null) goneSearch.goOn(page) ?: Next.Done else Next.Done
                 else -> goneSearch.goOn(page) ?: selectOld(page, others, before)
             }
@@ -150,38 +113,31 @@ class AccessPointPresser(
         return press("menu of the list", menu) { wantsReset = true }
     }
 
-    /** Fills in the form and saves it. Null while neither the form nor anything that belongs to it is there. */
-    private fun onForm(page: AccessPointPage, point: AccessPoint): Next? {
+    /** Makes the entry harmless and saves it. Null while neither its form nor anything that belongs to it is there. */
+    private fun onFormToChange(page: AccessPointPage): Next? {
         page.question?.let { question ->
             val field = question.field ?: asked
-            val text = point.fields[field] ?: network[field] ?: return back("a question about $field")
+            val text = AccessPoint.HARMLESS[field] ?: return back("a question about $field")
             if (question.input.text.orEmpty() != text) {
                 return Next.Act("write $field") { question.input.hands.write(text) }
             }
             return question.ok?.let { ok -> press("OK for $field", ok) { answeredAt = now } } ?: Next.Wait
         }
-        if (page.isForm) return fill(page, point)
-
-        val choice = asked?.takeIf(page::asks)?.let { point.fields[it] }
-        if (choice != null) {
-            val item = page.choice { same(it, choice) } ?: return Next.Wait
-            return press("choose $choice", item) { answeredAt = now }
-        }
-
+        if (page.isForm) return fill(page)
         if (page.isFormMenu) {
-            val item = page.save?.takeIf { right.containsAll(point.fields.keys) } ?: return back("the menu")
+            val item = page.save?.takeIf { right.containsAll(AccessPoint.HARMLESS.keys) } ?: return back("the menu")
             return press("save", item) { savedAt = now }
         }
         if (isSaved && page.yes != null && page.entries.isEmpty()) return Next.Stop(Why.REFUSED, page.notice.take(200))
         return null
     }
 
-    private fun fill(page: AccessPointPage, point: AccessPoint): Next {
+    private fun fill(page: AccessPointPage): Next {
         // It takes a moment until a saved form is gone, and until an answer shows on the form.
         if (now - savedAt < SETTLES_WITHIN) return Next.Wait
-        for ((field, wanted) in point.fields + network) {
+        for ((field, wanted) in AccessPoint.HARMLESS) {
             val value = page.value(field) ?: continue
-            if (if (field in network) value.isNotEmpty() else same(value, wanted)) {
+            if (value.replace(" ", "") == wanted) {
                 right += field
                 continue
             }
@@ -193,7 +149,7 @@ class AccessPointPresser(
                 timesAsked.merge(field, 1, Int::plus)
             }
         }
-        val missing = point.fields.keys.firstOrNull { it !in right }
+        val missing = AccessPoint.HARMLESS.keys.firstOrNull { it !in right }
         if (missing != null) return formSearch.goOn(page) ?: Next.Stop(Why.STUCK, missing)
 
         page.save?.let { return press("save", it) { savedAt = now } }
@@ -201,12 +157,12 @@ class AccessPointPresser(
     }
 
     /** Deletes the entry whose form is open. Null while neither the form nor anything that belongs to it is there. */
-    private fun onFormToDelete(page: AccessPointPage, point: AccessPoint): Next? {
+    private fun onFormToDelete(page: AccessPointPage): Next? {
         if (page.question != null) return back("a question")
         if (page.isForm) {
-            val name = page.value(NAME)
+            val name = page.value(AccessPoint.NAME_FIELD)
             if (name == null) return page.above?.let { formSearch.scroll(page, it, down = false) } ?: Next.Wait
-            if (name != point.name) return back("the form of another entry")
+            if (name != AccessPoint.NAME) return back("the form of another entry")
             if (now - removedAt < SETTLES_WITHIN) return Next.Wait
             if (timesRemoved < 2) {
                 page.delete?.let { return remove("delete", it) }
@@ -235,23 +191,17 @@ class AccessPointPresser(
 
         page.tab(slot, labels)?.let { tab -> if (!tab.selected) return press("tab", tab) }
 
-        if (selected == null) {
-            val others = entries.filter { it.name != AccessPoint.QUIET.name }
+        if (!isRightList) {
+            val others = entries.filter { it.name != AccessPoint.NAME }
             if (others.isNotEmpty() && others.none { it.mentions("jio") }) {
                 if (lasts("strange list", SHOWS_UP_WITHIN)) return Next.Stop(Why.OTHER_SIM, "")
                 // It may have been left further down.
                 return page.above?.let { listSearch.scroll(page, it, down = false) } ?: Next.Wait
             }
-            selected = entries.firstOrNull { it.isOn }?.name.orEmpty()
+            isRightList = true
         }
-        if (entries.any { it.name != AccessPoint.QUIET.name }) sawOthers = true
+        if (entries.any { it.name != AccessPoint.NAME }) sawOthers = true
         return then(entries)
-    }
-
-    /** The same thing, no matter if it is written "IPv4/IPv6" or "IPV4V6". */
-    private fun same(one: String, other: String): Boolean {
-        fun String.plain() = lowercase().replace(" ", "").replace("ipv4v6", "ipv4/ipv6")
-        return one.plain() == other.plain()
     }
 
     private fun remove(name: String, piece: Piece) = press(name, piece) {

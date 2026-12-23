@@ -47,14 +47,16 @@ class CarriersTest {
 }
 
 
+private val names = mapOf(0 to "Jio", 1 to "Airtel")
+
 class StepsTest {
 
     private val jio = Line(0, "Jio", on = true)
     private val airtel = Line(1, "Airtel", on = true)
     private val both = listOf(jio, airtel)
 
-    private val off = State(callsStopped = true, callMode = CallMode.SWITCHED_OFF)
-    private val quiet = State(callsStopped = true, callMode = CallMode.NOT_REACHABLE)
+    private val off = State(callsStopped = true, callMode = CallMode.SWITCHED_OFF, lineNames = names)
+    private val jioOff = State(callsStopped = true, callMode = CallMode.NOT_REACHABLE, lineNames = names)
 
     private fun State.steps(lines: List<Line> = both) = Steps.of(this, lines, underWay = false)
 
@@ -62,6 +64,16 @@ class StepsTest {
     fun `a SIM is done when the phone says so, not when its switch was pressed`() {
         val steps = Steps.of(off, listOf(jio, airtel.copy(on = false)), underWay = true)
         assertEquals(listOf(false, true), steps.map { it.done })
+    }
+
+    @Test
+    fun `for not reachable only Jio goes off`() {
+        val step = jioOff.steps().single() as SimStep
+        assertEquals("Jio" to false, step.line.name to step.done)
+        assertTrue(jioOff.copy(simsOff = listOf(0)).steps(listOf(jio.copy(on = false), airtel)).single().done)
+        // After both were off, Airtel has to come back.
+        val rest = jioOff.copy(simsOff = listOf(0, 1)).steps(both.map { it.copy(on = false) })
+        assertEquals(listOf("Jio" to true, "Airtel" to false), rest.map { (it as SimStep).line.name to it.done })
     }
 
     @Test
@@ -74,112 +86,166 @@ class StepsTest {
     }
 
     @Test
-    fun `Jio is not reachable only once it has connected anew`() {
-        assertEquals(listOf(false, false), quiet.steps().map { it.done })
-        assertEquals(listOf(false, false), quiet.copy(quietPoint = QuietPoint.TOUCHED).steps().map { it.done })
-        assertEquals(listOf(true, false), quiet.copy(quietPoint = QuietPoint.SELECTED, reconnect = true).steps().map { it.done })
-        assertEquals(listOf(true, true), quiet.copy(quietPoint = QuietPoint.SELECTED).steps().map { it.done })
-        // A SIM that did not come back is named.
-        val stuck = quiet.copy(quietPoint = QuietPoint.SELECTED, simsOff = listOf(0, 1)).steps(listOf(jio, airtel.copy(on = false)))
-        assertEquals(listOf(true, true, false), stuck.map { it.done })
-    }
-
-    @Test
     fun `calls are back only when nothing is left to put right`() {
         assertEquals(emptyList<Step>(), State().steps())
         assertEquals(listOf(false, false), State(quietPoint = QuietPoint.SELECTED).steps().map { it.done })
         assertEquals(listOf(true, false), State(reconnect = true).steps().map { it.done })
+        assertEquals(listOf(false, false), jioOff.copy(quietPoint = QuietPoint.SELECTED).steps().map { it.done })
         for (state in listOf(State(quietPoint = QuietPoint.TOUCHED), State(reconnect = true), State(simsOff = listOf(0)))) {
             assertTrue("$state", Plan.isComingBack(state))
             assertTrue("$state", Plan.isComingBack(state.copy(callsStopped = true, callMode = CallMode.BUSY)))
         }
         assertFalse(Plan.isComingBack(State()))
-        assertFalse(Plan.isComingBack(quiet.copy(quietPoint = QuietPoint.SELECTED)))
+        assertFalse(Plan.isComingBack(jioOff.copy(simsOff = listOf(0))))
     }
 
     @Test
-    fun `the mobile data SIM goes off last, so it comes back first`() {
+    fun `the mobile data SIM goes off last and comes back first`() {
         assertEquals(listOf(1, 0), Steps.orderOff(setOf(0, 1), dataSlot = 0))
         assertEquals(listOf(0, 1), Steps.orderOff(setOf(0, 1), dataSlot = 1))
         assertEquals(listOf(0, 1), Steps.orderOff(setOf(1, 0), dataSlot = null))
         assertEquals(listOf(1), Steps.orderOff(setOf(1), dataSlot = 0))
         assertEquals(emptyList<Int>(), Steps.orderOff(emptySet(), dataSlot = 0))
+        assertEquals(listOf(0, 1), Steps.orderOn(listOf(1, 0, 1), dataSlot = 0))
+        assertEquals(listOf(1, 0), Steps.orderOn(listOf(0, 1), dataSlot = 1))
+        assertEquals(listOf(1), Steps.orderOn(listOf(1), dataSlot = 0))
     }
 }
 
 class PlanTest {
 
-    private val both = setOf(0, 1)
+    /** Two SIMs, and Android's rules for which of them gives mobile internet. */
+    private class PretendPhone(on: Set<Int> = setOf(0, 1), var data: Int? = 0) {
+        var on = on
+            private set
+        val pressed = mutableListOf<String>()
 
-    /** Does what the plan says, the way [com.sanjoyingti.sleep.calls.Autopilot] notes it down. */
-    private fun run(start: State, on: Set<Int> = both): Pair<List<Errand>, State> {
+        fun switch(slot: Int, turnOn: Boolean) {
+            assertTrue("$slot is already ${if (turnOn) "on" else "off"}", (slot in on) != turnOn)
+            pressed += "${names[slot]} ${if (turnOn) "on" else "off"}"
+            on = if (turnOn) on + slot else on - slot
+            if (data !in on && on.size == 1) data = on.single()
+        }
+    }
+
+    /** Does what the plan says, the way [com.sanjoyingti.sleep.calls.Autopilot] does it. */
+    private fun PretendPhone.run(start: State): State {
         var state = start
-        var simsOn = on
-        val errands = mutableListOf<Errand>()
+        var last: Errand? = null
         while (true) {
-            val errand = Plan.next(state, simsOn) ?: return errands to state
-            errands += errand
-            assertTrue("$errands", errands.size < 9)
+            val errand = Plan.next(state, on) ?: return state
+            assertTrue("$errand twice, $pressed", errand != last)
+            last = errand
             when (errand) {
-                Errand.SET_ACCESS_POINT -> {
-                    assertTrue("the Jio SIM is off", 0 in simsOn)
-                    state = state.copy(quietPoint = QuietPoint.SELECTED, reconnect = true)
-                }
                 Errand.RESTORE_ACCESS_POINT -> {
-                    assertTrue("the Jio SIM is off", 0 in simsOn)
+                    assertTrue("the Jio SIM is off", 0 in on)
+                    pressed += "point"
                     state = state.copy(quietPoint = QuietPoint.GONE, reconnect = state.reconnect || state.quietPoint == QuietPoint.SELECTED)
                 }
                 Errand.SIMS_OFF -> {
-                    state = state.copy(simsOff = (simsOn.toList() + state.simsOff).distinct(), reconnect = false)
-                    simsOn = emptySet()
+                    val order = Plan.toSwitchOff(state, on, data)
+                    state = Plan.noteDown(state, order, data)
+                    order.forEach { switch(it, turnOn = false) }
+                    state = state.copy(reconnect = false)
                 }
-                Errand.SIMS_ON -> {
-                    simsOn = simsOn + state.simsOff
-                    state = state.copy(simsOff = emptyList())
+                Errand.SIMS_ON -> for (slot in Plan.wantedOn(state)) {
+                    switch(slot, turnOn = true)
+                    state = state.copy(simsOff = state.simsOff - slot)
                 }
             }
+            assertTrue("$pressed", pressed.size < 12)
         }
     }
 
     private fun State.wants(mode: CallMode?) = copy(callsStopped = mode != null, callMode = mode ?: callMode)
 
-    @Test
-    fun `Jio gets its access point and connects anew, and the other way round`() {
-        val (there, quiet) = run(State().wants(CallMode.NOT_REACHABLE))
-        assertEquals(listOf(Errand.SET_ACCESS_POINT, Errand.SIMS_OFF, Errand.SIMS_ON), there)
-        assertTrue(quiet.isQuiet)
+    private val start = State(lineNames = names)
 
-        val (back, normal) = run(quiet.wants(null))
-        assertEquals(listOf(Errand.RESTORE_ACCESS_POINT, Errand.SIMS_OFF, Errand.SIMS_ON), back)
+    @Test
+    fun `for not reachable only Jio goes off, and Airtel takes over the internet`() {
+        val phone = PretendPhone()
+        val state = phone.run(start.wants(CallMode.NOT_REACHABLE))
+        assertEquals(listOf("Jio off"), phone.pressed)
+        assertEquals(1, phone.data)
+        assertEquals(listOf(0), state.simsOff)
+
+        // Jio is the SIM for mobile data again only if it comes back while no other SIM is on.
+        phone.pressed.clear()
+        val normal = phone.run(state.wants(null))
+        assertEquals(listOf("Airtel off", "Jio on", "Airtel on"), phone.pressed)
+        assertEquals(0, phone.data)
         assertFalse(Plan.isComingBack(normal))
     }
 
     @Test
-    fun `from every state every wish is reached`() {
-        val wishes = CallMode.entries + null
-        for (from in wishes) for (point in QuietPoint.entries) for (reconnect in listOf(true, false))
-            for (off in listOf(emptyList(), listOf(0), listOf(1, 0))) for (to in wishes) {
-                val start = State(quietPoint = point, reconnect = reconnect, simsOff = off).wants(from).wants(to)
-                val (errands, end) = run(start, both - off.toSet())
-                val name = "$from $point reconnect=$reconnect off=$off to $to: $errands"
-                assertEquals(name, to == CallMode.NOT_REACHABLE, end.isQuiet)
-                assertEquals(name, to == CallMode.SWITCHED_OFF, end.simsOff.isNotEmpty())
-                assertEquals(name, to == CallMode.NOT_REACHABLE, end.quietPoint != QuietPoint.GONE)
-                assertFalse(name, end.reconnect)
-            }
+    fun `where Airtel gives the internet anyway, it is left alone`() {
+        val phone = PretendPhone(data = 1)
+        phone.run(phone.run(start.wants(CallMode.NOT_REACHABLE)).wants(null))
+        assertEquals(listOf("Jio off", "Jio on"), phone.pressed)
+        assertEquals(1, phone.data)
     }
 
     @Test
-    fun `going from not reachable to switched off takes the SIMs off only once`() {
-        val quiet = State(quietPoint = QuietPoint.SELECTED).wants(CallMode.SWITCHED_OFF)
-        assertEquals(listOf(Errand.RESTORE_ACCESS_POINT, Errand.SIMS_OFF), run(quiet).first)
+    fun `from one way of stopping calls to the other no SIM is switched for nothing`() {
+        val phone = PretendPhone()
+        val jioOff = phone.run(start.wants(CallMode.NOT_REACHABLE))
+        val allOff = phone.run(jioOff.wants(CallMode.SWITCHED_OFF))
+        phone.run(allOff.wants(CallMode.NOT_REACHABLE))
+        assertEquals(listOf("Jio off", "Airtel off", "Airtel on"), phone.pressed)
+    }
+
+    @Test
+    fun `the access point of version 1-2 goes first`() {
+        val left = start.copy(quietPoint = QuietPoint.SELECTED)
+        val stopped = PretendPhone()
+        stopped.run(left.wants(CallMode.NOT_REACHABLE))
+        assertEquals(listOf("point", "Jio off"), stopped.pressed)
+        val back = PretendPhone()
+        back.run(left)
+        assertEquals(listOf("point", "Airtel off", "Jio off", "Jio on", "Airtel on"), back.pressed)
+    }
+
+    @Test
+    fun `from every state every wish is reached, and in the end everything is as it was`() {
+        val wishes = CallMode.entries + null
+        for (data in listOf(0, 1)) for (point in QuietPoint.entries) for (reconnect in listOf(true, false))
+            for (off in listOf(emptyList(), listOf(0), listOf(1), Steps.orderOn(listOf(0, 1), data)))
+                for (from in wishes) for (to in wishes) {
+                    val name = "$from to $to, $point reconnect=$reconnect off=$off data=$data"
+                    val on = setOf(0, 1) - off.toSet()
+                    val phone = PretendPhone(on, if (data in on) data else on.singleOrNull())
+                    val state = start.copy(quietPoint = point, reconnect = reconnect, simsOff = off, dataSlot = data)
+                    val between = phone.run(state.wants(from).wants(to))
+                    val wanted = when (to) {
+                        CallMode.NOT_REACHABLE -> setOf(1)
+                        CallMode.SWITCHED_OFF -> emptySet()
+                        else -> setOf(0, 1)
+                    }
+                    assertEquals(name, wanted, phone.on)
+                    assertEquals(name, setOf(0, 1) - wanted, between.simsOff.toSet())
+                    assertEquals(name, QuietPoint.GONE to false, between.quietPoint to between.reconnect)
+
+                    val end = phone.run(between.wants(null))
+                    assertEquals(name, setOf(0, 1), phone.on)
+                    assertEquals(name, data, phone.data)
+                    assertFalse(name, Plan.isComingBack(end))
+                }
+    }
+
+    @Test
+    fun `a SIM that was off before stays off`() {
+        val phone = PretendPhone(on = setOf(0))
+        val state = phone.run(start.wants(CallMode.SWITCHED_OFF))
+        phone.run(state.wants(null))
+        assertEquals(listOf("Jio off", "Jio on"), phone.pressed)
     }
 
     @Test
     fun `nothing is pressed when nothing is wanted`() {
-        assertNull(Plan.next(State(), both))
-        assertNull(Plan.next(State().wants(CallMode.BUSY), both))
-        assertNull(Plan.next(State().wants(CallMode.SWITCHED_OFF), emptySet()))
+        assertNull(Plan.next(start, setOf(0, 1)))
+        assertNull(Plan.next(start.wants(CallMode.BUSY), setOf(0, 1)))
+        assertNull(Plan.next(start.wants(CallMode.SWITCHED_OFF), emptySet()))
+        assertNull(Plan.next(start.wants(CallMode.NOT_REACHABLE), setOf(1)))
     }
 }
 

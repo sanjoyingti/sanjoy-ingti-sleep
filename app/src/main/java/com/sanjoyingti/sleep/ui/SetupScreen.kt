@@ -33,9 +33,12 @@ fun SetupScreen(
     hasShortcut: Boolean,
     /** The user has been to the accessibility page and came back without switching it on. */
     cameBackWithout: Boolean,
+    /** What to press on the phone's SIM page to do without the permission, or null when that is not enough. */
+    byHand: String?,
     onAllowPhone: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit,
+    onByHand: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -88,6 +91,11 @@ fun SetupScreen(
                     onOpenAppInfo,
                 )
             }
+            if (byHand != null) {
+                Heading("Or do it yourself")
+                Quiet("No permission is needed for that. On the phone's SIM page, $byHand, then come back here.")
+                LinkButton("Open SIM page", "by_hand", onByHand)
+            }
             Spacer(
                 Modifier
                     .navigationBarsPadding()
@@ -102,7 +110,7 @@ private const val LET_IT_PRESS = "Let the app press for you"
 @Composable
 private fun Accessibility(hasShortcut: Boolean, onOpen: () -> Unit) {
     Quiet(
-        "The app does the rest by itself in about a minute. It needs the accessibility permission for that, and " +
+        "The app does the rest by itself in less than a minute. It needs the accessibility permission for that, and " +
             "gives it back when it's done, because Google Pay and other payment apps don't work while it's on. " +
             "That's why it asks every time.",
         Modifier.padding(top = 6.dp),
@@ -122,17 +130,19 @@ private fun Accessibility(hasShortcut: Boolean, onOpen: () -> Unit) {
         "Tap Installed apps, then Sanjoy ingti sleep, and switch it on. The app then comes back and carries on.",
         Modifier.padding(top = 8.dp),
     )
-    Text(
-        "Quicker next time",
-        Modifier
-            .padding(top = 24.dp)
-            .semantics { heading() },
-        style = Type.strong,
-        color = LocalPalette.current.text,
-    )
+    Heading("Quicker next time")
     Quiet(
         "In the phone's settings, go to Accessibility, Accessibility shortcuts, Volume up and down buttons and choose " +
             "Sanjoy ingti sleep. After that, you only hold both volume buttons here.",
-        Modifier.padding(top = 2.dp),
     )
 }
+
+@Composable
+private fun Heading(text: String) = Text(
+    text,
+    Modifier
+        .padding(top = 24.dp, bottom = 2.dp)
+        .semantics { heading() },
+    style = Type.strong,
+    color = LocalPalette.current.text,
+)

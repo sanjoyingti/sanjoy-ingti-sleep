@@ -46,8 +46,8 @@ enum class CallsNow {
     /** Declined, except for people in the contacts. */
     CONTACTS_RING,
 
-    /** Jio is set to not reachable. Any call that gets in all the same rings, and so does another SIM. */
-    MAY_RING,
+    /** Jio is off, but calls to another SIM ring. */
+    OTHERS_RING,
     STOPPED,
 
     /** Wanted again, but the phone is not yet as it was before. */
@@ -78,10 +78,12 @@ data class HomeUi(
     /** Why the last try did not work. */
     val trouble: Trouble?,
 
-    /** Name of the access point that was selected before the app's own one, if it is known. */
+    /** Name of the access point that was selected before that of version 1.2, if it is known. */
     val oldPoint: String,
-    /** When somebody got through to Jio although it should not be reachable, in words. */
-    val jioCallAt: String?,
+    /** Name of the SIM that gives mobile internet now, or null when none does. */
+    val internetOver: String? = null,
+    /** None does, and that is not just because it is moving from one to the other. */
+    val lacksInternet: Boolean = false,
 
     /** SIMs that version 1.0 made pass their calls on, and maybe still do. */
     val oldDiverts: List<String>,
@@ -155,8 +157,7 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
         if (appsCut) "Apps are cut off, and other callers hear that you're busy."
         else "Other callers hear that you're busy."
 
-    CallsNow.MAY_RING -> "Jio is set to not reachable" to
-        if (others.isEmpty()) "A call that still gets in would ring." else "Calls to ${others.inWords()} still ring."
+    CallsNow.OTHERS_RING -> "Jio is not reachable" to "Calls to ${others.inWords()} still ring."
 
     CallsNow.NOT_BACK -> when {
         isUnderWay -> "Letting calls in again" to "This can take a minute."
@@ -165,7 +166,7 @@ fun HomeUi.summary(): Pair<String, String> = when (callsNow) {
     }
 
     CallsNow.RINGING -> when {
-        callsOn && isUnderWay && mode == CallMode.NOT_REACHABLE -> "Making Jio not reachable" to "This can take a minute."
+        callsOn && isUnderWay && mode == CallMode.NOT_REACHABLE -> "Switching Jio off" to "This can take a minute."
         callsOn && isUnderWay -> "Switching your SIMs off" to "This can take a minute."
         appsCut && callsOn -> "Apps are cut off" to "Phone calls still ring until you finish below."
         appsCut -> "Apps are cut off" to "Phone calls still ring."
@@ -330,64 +331,66 @@ private const val AT_WORK = "The app is working on the phone's settings pages. P
 
 @Composable
 private fun NotReachableText(ui: HomeUi, actions: HomeActions) {
+    val others = ui.others.inWords()
     when {
         ui.comingBack || ui.simsUnknown -> Unit
 
-        !ui.callsOn -> {
-            Quiet(
-                "For Jio. Its internet stays on, but calls can't get in, so callers should hear that you're not " +
-                    "reachable. The app sets everything up for you, which takes about a minute. While this " +
-                    "is on, you can't call with Jio, and SMS may not arrive.",
-            )
-        }
+        !ui.callsOn -> Quiet(
+            "The app switches Jio off for you, so people who call it hear that you're not reachable or switched off. " +
+                "Your internet goes on over ${others.ifEmpty { "another SIM" }} or Wi-Fi. Meanwhile Jio can't be used " +
+                "for calls, SMS or UPI.",
+        )
 
         ui.isDone -> {
-            if (ui.jioCallAt == null) {
-                Quiet(
-                    "Jio's internet stays on, and people who call Jio should hear that you're not reachable. Call it " +
-                        "once from another phone to make sure. Until you turn this off, you can't call with Jio, " +
-                        "and SMS may not arrive.",
-                )
-            } else {
-                Warning(
-                    "A call to Jio still came in ${ui.jioCallAt}. The app declined it, so that caller heard that " +
-                        "you're busy. If Wi-Fi calling or backup calling is on in the phone's settings, switch it " +
-                        "off and call again. If that does not help, this way does not work with your phone and SIM.",
-                )
+            val internet = when {
+                others.isEmpty() -> "Wi-Fi gives you internet. "
+                ui.internetOver != null -> "Your mobile internet runs over ${ui.internetOver}. "
+                else -> ""
             }
-            OtherCalls(ui, actions)
+            Quiet(
+                "People who call Jio hear that you're not reachable or switched off. ${internet}Until you turn this " +
+                    "off, Jio can't be used for calls, SMS or UPI.",
+            )
+            if (others.isNotEmpty()) {
+                if (ui.lacksInternet) {
+                    Warning(
+                        "There is no mobile internet yet. Choose $others for mobile data on the phone's SIM page, and " +
+                            "check that mobile data is switched on.",
+                        "Open SIM page",
+                        "open_sims",
+                        actions::openSimPage,
+                    )
+                }
+                OtherCalls(ui, others, actions)
+            }
         }
 
         ui.isUnderWay -> Quiet(AT_WORK)
 
-        ui.callsNow == CallsNow.STOPPED -> Quiet("Until both steps are done, callers hear that you're busy.")
+        ui.callsNow == CallsNow.STOPPED -> Quiet("Until Jio is off, callers hear that you're busy.")
     }
 }
 
-/** What happens to calls that are not for Jio, or get in all the same. */
+/** What happens to calls that are not for Jio. */
 @Composable
-private fun OtherCalls(ui: HomeUi, actions: HomeActions) {
-    val others = ui.others.inWords()
+private fun OtherCalls(ui: HomeUi, others: String, actions: HomeActions) {
     when {
         !ui.isCallerIdApp -> Warning(
-            if (others.isEmpty()) "A call that still gets in would ring." else "Calls to $others still ring.",
+            "Calls to $others still ring.",
             "Let the app decline them",
             "fix_role",
             actions::becomeCallerIdApp,
         )
 
         !ui.seesContacts -> Warning(
-            "Calls from people in your contacts can still ring. Android only lets this app decline them if it " +
+            "Calls to $others from people in your contacts still ring. Android only lets this app decline them if it " +
                 "may see your contacts.",
             "Allow contacts",
             "fix_contacts",
             actions::allowContacts,
         )
 
-        others.isNotEmpty() -> Quiet(
-            "People who call $others hear that you're busy.",
-            Modifier.padding(top = 10.dp),
-        )
+        else -> Quiet("People who call $others hear that you're busy.", Modifier.padding(top = 10.dp))
     }
 }
 
@@ -428,7 +431,7 @@ private fun StepList(ui: HomeUi, actions: HomeActions) {
     val problem = ui.trouble?.inWords(ui.lineNames, ui.comingBack)
     val hint = when {
         problem == null -> null
-        atPoint && ui.comingBack && ui.trouble?.why != Why.NO_JIO -> {
+        atPoint && ui.trouble?.why != Why.NO_JIO -> {
             val old = ui.oldPoint.ifEmpty { "your old one" }
             "By hand: open the access points of Jio, select $old and delete Quiet."
         }
@@ -452,9 +455,9 @@ private fun Step.inWords(): String = when (this) {
     }
 
     is PointStep -> when {
-        done -> if (use) "Jio has the access point Quiet" else "Jio has its old access point back"
-        underWay -> if (use) "Setting up the access point Quiet" else "Bringing the old access point back"
-        else -> if (use) "The access point is not set up yet" else "The old access point is not back yet"
+        done -> "Jio has its old access point back"
+        underWay -> "Bringing Jio's old access point back"
+        else -> "Jio's old access point is not back yet"
     }
 
     is ReconnectStep -> when {

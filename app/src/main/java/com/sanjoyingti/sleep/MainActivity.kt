@@ -18,7 +18,6 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.telephony.SubscriptionManager
-import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -69,6 +68,7 @@ import com.sanjoyingti.sleep.ui.LocalPalette
 import com.sanjoyingti.sleep.ui.SetupScreen
 import com.sanjoyingti.sleep.ui.SleepTheme
 import com.sanjoyingti.sleep.ui.Type
+import com.sanjoyingti.sleep.ui.inWords
 import com.sanjoyingti.sleep.ui.quietness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -247,6 +247,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         val state by store.state.collectAsStateWithLifecycle()
         val wallUp by CutoffService.isUp.collectAsStateWithLifecycle()
         val lines by lineMonitor.lines.collectAsStateWithLifecycle()
+        val internet by lineMonitor.internet.collectAsStateWithLifecycle()
+        val lacksInternet by lineMonitor.lacksInternet.collectAsStateWithLifecycle()
         val work by autopilot.status.collectAsStateWithLifecycle()
 
         // Read together, so the list can never be changed before the browsers in it are known.
@@ -260,7 +262,10 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             value = withContext(Dispatchers.IO) { summarise(known, allowed) }
         }
 
-        val ui = describe(state, wallUp, lines, work, summary)
+        val ui = describe(state, wallUp, lines, work, summary).copy(
+            internetOver = lines.firstOrNull { it.slot == internet }?.name,
+            lacksInternet = lacksInternet,
+        )
         val atWork = work is Autopilot.Status.Working
         LaunchedEffect(atWork, lines, state.simsOff) { if (!atWork) settle(lines) }
         LaunchedEffect(atWork, state.simsOff, state.dataSlot) { if (!atWork) tellIfDataMoved() }
@@ -284,9 +289,11 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                         canPress = canPress,
                         hasShortcut = hasShortcut,
                         cameBackWithout = beenToAccessibility,
+                        byHand = byHand(state, lines),
                         onAllowPhone = { request(askPhone, Sims.PERMISSION) },
                         onOpenAccessibility = ::openAccessibility,
                         onOpenAppInfo = ::openAppSettings,
+                        onByHand = ::doByHand,
                         onBack = ::leaveSetup,
                     )
                 }
@@ -316,13 +323,14 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         apps: AppSummary?,
     ): HomeUi {
         val comingBack = Plan.isComingBack(state)
+        val others = lines.filter { it.on && !Carriers.isJio(it.name) }.map { it.name }
         val steps = Steps.of(state, lines, underWay = work is Autopilot.Status.Working)
         val done = steps.isNotEmpty() && steps.all { it.done }
         val callsNow = when {
             state.wantsSimsOff && done -> CallsNow.STOPPED
             // Until the app is through, and whatever still gets in then, is declined if the app is able to.
             state.callsStopped && isCallerIdApp && seesContacts -> CallsNow.STOPPED
-            state.wantsQuiet && done -> CallsNow.MAY_RING
+            state.wantsJioOff && done -> if (others.isEmpty()) CallsNow.STOPPED else CallsNow.OTHERS_RING
             state.callsStopped && isCallerIdApp -> CallsNow.CONTACTS_RING
             state.callsStopped -> CallsNow.RINGING
             comingBack && !done -> CallsNow.NOT_BACK
@@ -336,7 +344,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             callsOn = state.callsStopped,
             mode = state.callMode,
             lineNames = state.lineNames,
-            others = lines.filter { it.on && !Carriers.isJio(it.name) }.map { it.name },
+            others = others,
             callsNow = callsNow,
             seesContacts = seesContacts,
             isCallerIdApp = isCallerIdApp,
@@ -344,24 +352,16 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             comingBack = comingBack,
             trouble = (work as? Autopilot.Status.Stuck)?.trouble,
             oldPoint = state.oldPoint,
-            jioCallAt = state.jioCallAt.takeIf { it > 0 }?.let(::inWords),
             oldDiverts = state.oldDiverts.map { state.lineNames[it] ?: "SIM ${it + 1}" },
             problem = problem,
         )
     }
 
-    /** "at 8:15 PM", and the day as well if it was not today. */
-    private fun inWords(time: Long): String {
-        val day = if (DateUtils.isToday(time)) 0 else DateUtils.FORMAT_SHOW_WEEKDAY
-        return "at " + DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_TIME or day)
-    }
-
     /** Forgets the SIMs the app had switched off when the user has switched them on by hand. */
     private fun settle(lines: List<Line>) {
-        val state = store.now
-        val back = lines.filter { it.slot in state.simsOff }
-        if (state.wantsSimsOff || back.isEmpty() || back.any { !it.on }) return
-        store.update { copy(simsOff = emptyList()) }
+        val back = Plan.wantedOn(store.now)
+        if (lines.isEmpty() || back.isEmpty() || lines.any { it.slot in back && !it.on }) return
+        store.update { copy(simsOff = simsOff - back.toSet()) }
         Status.refreshCalls(this)
     }
 
@@ -369,7 +369,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private suspend fun tellIfDataMoved() {
         val state = store.now
         val before = state.dataSlot
-        if (before == null || state.simsOff.isNotEmpty() || state.wantsSimsOff) return
+        if (before == null || state.simsOff.isNotEmpty() || state.wantsSimsOff || state.wantsJioOff) return
         delay(6_000)
         val now = lineMonitor.sims.dataSlot()
         if (now != null && now != before) {
@@ -383,7 +383,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     private fun afterWork(ui: HomeUi) {
         Status.refreshCalls(this)
         // Not earlier, because the question would have covered the page the app works on.
-        if (ui.callsOn && ui.callsNow in setOf(CallsNow.STOPPED, CallsNow.MAY_RING)) offerReminders()
+        if (ui.callsOn && ui.callsNow in setOf(CallsNow.STOPPED, CallsNow.OTHERS_RING)) offerReminders()
     }
 
     // Apps
@@ -435,7 +435,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         when {
             // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
             mode == CallMode.BUSY -> if (isCallerIdApp) stopCalls(mode) else explain = Explain.BUSY
-            seesPhone && canPress -> stopCalls(mode)
+            seesPhone && (canPress || lacksJio(mode)) -> stopCalls(mode)
             else -> {
                 afterSetup = mode
                 screen = Screen.SETUP
@@ -443,9 +443,18 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         }
     }
 
+    private fun lacksJio(mode: CallMode): Boolean {
+        lineMonitor.refresh()
+        return mode == CallMode.NOT_REACHABLE && store.now.lineNames.values.none(Carriers::isJio)
+    }
+
     private fun stopCalls(mode: CallMode) {
         startsBusy = false
-        store.update { copy(callsStopped = true, callMode = mode, jioCallAt = 0) }
+        if (lacksJio(mode)) {
+            problem = "The app does not see a Jio SIM, so there is nothing to switch off."
+            return
+        }
+        store.update { copy(callsStopped = true, callMode = mode) }
         Status.refreshCalls(this)
         goThere()
     }
@@ -525,6 +534,25 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             .putExtra(":settings:fragment_args_key", own)
             .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", own) })
         if (!open(page)) open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    /** What the user would have to press on the SIM page, or null when it takes more than that. */
+    private fun byHand(state: State, lines: List<Line>): String? {
+        if (state.quietPoint != QuietPoint.GONE || state.reconnect) return null
+        val wish = afterSetup?.let { state.copy(callsStopped = true, callMode = it) } ?: state
+        val off = Plan.wantedOff(wish, lines.filter { it.on }.map { it.slot })
+        val names = lines.filter { it.slot in off.ifEmpty { Plan.wantedOn(wish) } }.map { it.name }.inWords()
+        return if (names.isEmpty()) null else "switch $names ${if (off.isEmpty()) "on" else "off"}"
+    }
+
+    /** Without the permission. The app only keeps an eye on the SIMs then. */
+    private fun doByHand() {
+        val mode = afterSetup
+        leaveSetup()
+        if (mode != null) store.update { copy(callsStopped = true, callMode = mode) }
+        autopilot.leaveToUser()
+        Status.refreshCalls(this)
+        openSimPage()
     }
 
     override fun tryAgain() {

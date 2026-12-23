@@ -54,8 +54,15 @@ class Points {
         return Settings.Global.getInt(context.getContentResolver(), "points_look", 16) >= 16;
     }
 
-    /** With this setting the phone does not accept a new entry. */
-    static boolean refuses(Context context) {
-        return Settings.Global.getInt(context.getContentResolver(), "points_refuse", 0) == 1;
+    /** What version 1.2 of the app has left behind. */
+    static void leaveQuiet() {
+        reset(false);
+        Point quiet = new Point();
+        quiet.fields.putAll(ALL.get(0).fields);
+        quiet.fields.put("Name", "Quiet");
+        quiet.fields.put("MMSC", "http://quiet");
+        quiet.fields.put("APN type", "default,supl,ims");
+        quiet.on = true;
+        ALL.add(quiet);
     }
 }

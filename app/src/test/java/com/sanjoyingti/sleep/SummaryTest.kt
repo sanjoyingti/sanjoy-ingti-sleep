@@ -30,7 +30,6 @@ class SummaryTest {
         comingBack = false,
         trouble = null,
         oldPoint = "",
-        jioCallAt = null,
         oldDiverts = emptyList(),
         problem = null,
     )

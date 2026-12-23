@@ -1,6 +1,7 @@
 package com.sanjoyingti.sleep.calls
 
 import android.content.Context
+import android.os.SystemClock
 import android.telephony.SubscriptionManager
 import com.sanjoyingti.sleep.store
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,15 @@ class LineMonitor(private val context: Context) {
 
     private val _lines = MutableStateFlow<List<Line>>(emptyList())
     val lines: StateFlow<List<Line>> = _lines
+
+    /** Slot of the SIM that gives mobile internet, or null when none does. */
+    private val _internet = MutableStateFlow<Int?>(null)
+    val internet: StateFlow<Int?> = _internet
+
+    /** No SIM gives mobile internet, and that is not just because it is moving from one to the other. */
+    private val _lacksInternet = MutableStateFlow(false)
+    val lacksInternet: StateFlow<Boolean> = _lacksInternet
+    private var hadInternetAt = 0L
 
     private val changes = object : SubscriptionManager.OnSubscriptionsChangedListener() {
         override fun onSubscriptionsChanged() = refresh()
@@ -45,5 +55,15 @@ class LineMonitor(private val context: Context) {
         val known = context.store.now.lineNames + names
         context.store.update { copy(lineNames = known) }
         _lines.value = known.toSortedMap().map { (slot, name) -> Line(slot, name, on = slot in names) }
+
+        val now = SystemClock.elapsedRealtime()
+        val internet = sims.internetSlot()
+        if (internet != null || hadInternetAt == 0L) hadInternetAt = now
+        _internet.value = internet
+        _lacksInternet.value = now - hadInternetAt > MOVES_WITHIN
+    }
+
+    private companion object {
+        const val MOVES_WITHIN = 10_000L
     }
 }

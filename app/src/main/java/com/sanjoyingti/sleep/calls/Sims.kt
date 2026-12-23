@@ -73,12 +73,13 @@ class Sims(private val context: Context) {
         }
     }
 
-    /** The slot of the SIM that somebody is calling right now. */
+    /** The slot of the SIM that gives mobile internet. Null when none does, or mobile data is off. */
     @SuppressLint("MissingPermission")
-    fun ringing(): Int? = active()?.firstOrNull { sim ->
-        val state = runCatching { telephony?.createForSubscriptionId(sim.subscriptionId)?.callStateForSubscription }
-        state.getOrNull() == TelephonyManager.CALL_STATE_RINGING
-    }?.simSlotIndex
+    fun internetSlot(): Int? {
+        val slot = dataSlot()?.takeIf { it in slotsOn().orEmpty() } ?: return null
+        val phone = telephony?.createForSubscriptionId(SubscriptionManager.getDefaultDataSubscriptionId())
+        return slot.takeUnless { runCatching { phone?.isDataEnabled }.getOrNull() == false }
+    }
 
     companion object {
         const val PERMISSION = Manifest.permission.READ_PHONE_STATE

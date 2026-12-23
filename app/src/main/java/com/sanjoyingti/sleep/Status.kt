@@ -49,21 +49,20 @@ object Status {
     fun refreshCalls(context: Context) {
         val state = context.store.now
         val notification = when {
-            state.wantsSimsOff ->
+            state.wantsSimsOff || state.wantsJioOff -> {
                 // Null means the app may not look, so nothing is claimed then.
-                if (Sims(context).slotsOn()?.isEmpty() == true) {
-                    base(context, "Your SIMs are switched off", "No calls and no SMS until you switch them on again.")
-                        .addAction(Notification.Action.Builder(null, "Switch them on", callsBack(context)).build())
-                } else {
-                    base(context, "Stop phone calls is on", "A SIM is still on. Open the app to finish.")
+                val on = Sims(context).slotsOn()
+                when {
+                    on == null || Plan.next(state, on) != null ->
+                        base(context, "Stop phone calls is on", "Open the app to finish.")
+                    state.wantsJioOff ->
+                        base(context, "Jio is switched off", "No calls and no SMS to Jio until you let them in again.")
+                            .addAction(Notification.Action.Builder(null, "Let calls in", callsBack(context)).build())
+                    else ->
+                        base(context, "Your SIMs are switched off", "No calls and no SMS until you switch them on again.")
+                            .addAction(Notification.Action.Builder(null, "Switch them on", callsBack(context)).build())
                 }
-
-            state.isQuiet ->
-                base(context, "Jio is not reachable for calls", "Its internet stays on. SMS may not arrive.")
-                    .addAction(Notification.Action.Builder(null, "Let calls in", callsBack(context)).build())
-
-            state.wantsQuiet ->
-                base(context, "Stop phone calls is on", "Open the app to finish.")
+            }
 
             Plan.isComingBack(state) -> if (state.quietPoint == QuietPoint.GONE && !state.reconnect) {
                 base(context, "A SIM is still switched off", "Open the app to switch it on again.")

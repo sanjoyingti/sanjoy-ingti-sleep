@@ -11,14 +11,17 @@ enum class CallMode {
     /** Every call is declined. */
     BUSY,
 
-    /** The Jio SIM stays on for the internet, but cannot be reached for calls. */
+    /** The Jio SIM is off. Another SIM or Wi-Fi gives internet. */
     NOT_REACHABLE,
 
     /** Every SIM is off. */
     SWITCHED_OFF,
 }
 
-/** Where the app's own access point stands, see [com.sanjoyingti.sleep.calls.AccessPoint.QUIET]. */
+/**
+ * Where the access point stands that version 1.2 made to keep calls out of Jio. Samsung's phones do not go by
+ * it for calls, so it is not made any more, but on a phone that still has it, it has to go.
+ */
 enum class QuietPoint {
     /** The phone's list is as it was before. */
     GONE,
@@ -26,7 +29,7 @@ enum class QuietPoint {
     /** It may be on the list. */
     TOUCHED,
 
-    /** It is the one the Jio SIM is to go by. */
+    /** It is the one the Jio SIM goes by. */
     SELECTED,
 }
 
@@ -54,8 +57,6 @@ data class State(
     val oldPoint: String = "",
     /** Another access point was selected, and the SIM goes by the one before until it connects anew. */
     val reconnect: Boolean = false,
-    /** When somebody last got through to the Jio SIM although it should not be reachable, or 0. */
-    val jioCallAt: Long = 0,
 
     /** SIMs that version 1.0 made pass their calls on, which the network does until told to stop. */
     val oldDiverts: Set<Int> = emptySet(),
@@ -63,9 +64,7 @@ data class State(
     val askedNotifications: Boolean = false,
 ) {
     val wantsSimsOff: Boolean get() = callsStopped && callMode == CallMode.SWITCHED_OFF
-    val wantsQuiet: Boolean get() = callsStopped && callMode == CallMode.NOT_REACHABLE
-    val isQuiet: Boolean
-        get() = wantsQuiet && quietPoint == QuietPoint.SELECTED && !reconnect && simsOff.isEmpty()
+    val wantsJioOff: Boolean get() = callsStopped && callMode == CallMode.NOT_REACHABLE
 }
 
 class Store(context: Context) {
@@ -108,7 +107,6 @@ class Store(context: Context) {
             ?: QuietPoint.GONE,
         oldPoint = prefs.getString("oldPoint", null).orEmpty(),
         reconnect = prefs.getBoolean("reconnect", false),
-        jioCallAt = prefs.getLong("jioCallAt", 0),
         oldDiverts = slots("oldDiverts").toSet(),
         askedNotifications = prefs.getBoolean("askedNotifications", false),
     )
@@ -125,7 +123,6 @@ class Store(context: Context) {
         putString("quietPoint", s.quietPoint.name)
         putString("oldPoint", s.oldPoint)
         putBoolean("reconnect", s.reconnect)
-        putLong("jioCallAt", s.jioCallAt)
         putString("oldDiverts", s.oldDiverts.joinToString(","))
         putBoolean("askedNotifications", s.askedNotifications)
     }

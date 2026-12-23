@@ -45,7 +45,7 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
     val question: Question?
         get() = input?.let {
             Question(
-                field = AccessPoint.QUIET.fields.keys.plus(listOf(AccessPoint.MCC, AccessPoint.MNC))
+                field = (ONLY_ON_FORM + listOf(AccessPoint.NAME_FIELD, "APN"))
                     .firstOrNull { field -> front.any { piece -> piece !== input && piece.says(field) } }
                     // If the form can be seen as well, its fields are not what is asked for.
                     .takeUnless { seesForm },
@@ -76,18 +76,6 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
             else -> null
         }
 
-    /** The plus at the top of the list. */
-    val add: Piece?
-        get() {
-            val icons = front.filter { it.clickable && it.enabled && !it.isSwitch }
-            icons.firstOrNull { icon -> ADD.any(icon::startsLike) }?.let { return it }
-            // Without words it is told by its place: at the top, next to the three dots.
-            val menu = menu ?: return null
-            return icons.filter { it.text.isNullOrBlank() && it.right <= menu.left + reach && abs(it.middle - menu.middle) <= reach }
-                .maxByOrNull { it.left }
-                ?.takeIf { menu.left - it.right <= 2 * reach }
-        }
-
     /** The three dots at the top. */
     val menu: Piece? get() = front.firstOrNull { it.clickable && it.startsLike("More options") }
 
@@ -104,11 +92,6 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
 
     /** The menu of the form is open. */
     val isFormMenu: Boolean get() = !isForm && input == null && (save != null || front.any { it.says("Discard") })
-
-    /** The choices of this field are on the screen. */
-    fun asks(field: String): Boolean = !isForm && input == null && front.any { it.says(field) }
-
-    fun choice(isIt: (String) -> Boolean): Piece? = front.firstOrNull { it.text != null && isIt(it.text) }
 
     /** The button that agrees to a question. */
     val yes: Piece? get() = front.firstOrNull { it.id == SimPage.YES_BUTTON && it.enabled }
@@ -164,8 +147,6 @@ class AccessPointPage(private val pieces: List<Piece>, private val reach: Int) {
 
         /** On the page "Mobile networks", next to the row that leads to the list. */
         val AROUND = listOf("Network operators", "Network mode", "Data roaming", "Allow 2G")
-
-        val ADD = listOf("Add", "New", "Create")
 
         /** Fields that nothing but the form has. */
         val ONLY_ON_FORM = listOf(

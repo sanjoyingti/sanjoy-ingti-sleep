@@ -102,6 +102,14 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         _status.value = Status.Idle
     }
 
+    /** The user presses the switches. What goes off is written down here, so it is known what has to come back. */
+    fun leaveToUser() {
+        stop()
+        val state = context.store.now
+        val on = sims.slotsOn().orEmpty()
+        if (Plan.wantedOff(state, on).isNotEmpty()) noteDown(Plan.toSwitchOff(state, on, sims.dataSlot()))
+    }
+
     private suspend fun work(): Trouble? {
         var banner: Banner? = null
         var last: Errand? = null
@@ -132,11 +140,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
     private suspend fun run(errand: Errand): Trouble? = when (errand) {
         Errand.SIMS_OFF -> switchOff()
         Errand.SIMS_ON -> switchOn()
-        Errand.SET_ACCESS_POINT -> onAccessPoints { use(AccessPoint.QUIET) }.also { trouble ->
-            // Selected is not enough: until the SIM connects anew, calls go on coming in the old way.
-            if (trouble == null) context.store.update { copy(quietPoint = QuietPoint.SELECTED, reconnect = true, jioCallAt = 0) }
-        }
-        Errand.RESTORE_ACCESS_POINT -> onAccessPoints { drop(AccessPoint.QUIET, context.store.now.oldPoint) }.also { trouble ->
+        Errand.RESTORE_ACCESS_POINT -> onAccessPoints { drop(context.store.now.oldPoint) }.also { trouble ->
             if (trouble == null) context.store.update {
                 copy(quietPoint = QuietPoint.GONE, oldPoint = "", reconnect = reconnect || quietPoint == QuietPoint.SELECTED)
             }
@@ -156,14 +160,9 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
     // The SIM page
 
     private suspend fun switchOff(): Trouble? {
-        val order = toSwitchOff()
+        val order = Plan.toSwitchOff(context.store.now, sims.slotsOn().orEmpty(), sims.dataSlot())
         // Written down before the first press, so the SIMs can be switched on again whatever happens.
-        context.store.update {
-            copy(
-                simsOff = (order.reversed() + simsOff).distinct(),
-                dataSlot = if (simsOff.isEmpty()) sims.dataSlot() else dataSlot,
-            )
-        }
+        noteDown(order)
         if (order.isNotEmpty() && !open(Pages::openSimPage)) return Trouble(null, Why.NO_PAGE, "")
         val presser = SimPresser(this)
         for (slot in order) presser.press(slot, on = false, context.store.now.lineNames)?.let { return it }
@@ -171,20 +170,12 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         return null
     }
 
-    private fun toSwitchOff(): List<Int> {
-        val all = Steps.orderOff(sims.slotsOn().orEmpty(), sims.dataSlot())
-        if (context.store.now.wantsSimsOff) return all
-        // Only Jio has to connect anew, and if it is off it will do so anyway.
-        val jio = sims.jio()?.simSlotIndex ?: return emptyList()
-        // But if the SIM for mobile data goes off while the other one is on, Android gives that job to the
-        // other one and does not give it back. So then both go off for a moment.
-        return if (jio == sims.dataSlot()) all else listOf(jio)
-    }
+    private fun noteDown(goingOff: List<Int>) = context.store.update { Plan.noteDown(this, goingOff, sims.dataSlot()) }
 
     private suspend fun switchOn(): Trouble? {
         if (!open(Pages::openSimPage)) return Trouble(null, Why.NO_PAGE, "")
         val presser = SimPresser(this)
-        for (slot in context.store.now.simsOff) {
+        for (slot in Plan.wantedOn(context.store.now)) {
             presser.press(slot, on = true, context.store.now.lineNames)?.let { return it }
             context.store.update { copy(simsOff = simsOff - slot) }
         }
@@ -207,9 +198,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         val jio = sims.jio() ?: return Trouble(null, Why.NO_JIO, "")
         val slot = jio.simSlotIndex
         if (!open { openAccessPoints(slot, jio.subscriptionId) }) return Trouble(slot, Why.NO_LIST, "")
-        val network = listOf(AccessPoint.MCC to jio.mccString, AccessPoint.MNC to jio.mncString)
-            .mapNotNull { (field, number) -> number?.let { field to it } }.toMap()
-        val trouble = AccessPointPresser(this, slot, sims.labels(), network).what()
+        val trouble = AccessPointPresser(this, slot, sims.labels()).what()
         if (trouble == null) {
             // Otherwise the list would be the first thing to see when the phone's settings are opened again.
             goBack()
@@ -220,13 +209,6 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
     override fun accessPointPage(): AccessPointPage? = SimSwitchService.connected.value?.let { service ->
         service.pieces().takeIf { it.isNotEmpty() }?.let { AccessPointPage(it, service.pixels(LINE_REACH)) }
-    }
-
-    override fun touching(selected: String) = context.store.update {
-        copy(
-            quietPoint = if (quietPoint == QuietPoint.GONE) QuietPoint.TOUCHED else quietPoint,
-            oldPoint = selected.takeUnless { it.isEmpty() || it == AccessPoint.QUIET.name } ?: oldPoint,
-        )
     }
 
     override fun selecting() = context.store.update { copy(reconnect = true) }
@@ -246,10 +228,13 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
     private fun Errand.inWords(): String {
         val state = context.store.now
         return when (this) {
-            Errand.SET_ACCESS_POINT -> "Setting up the access point…"
             Errand.RESTORE_ACCESS_POINT -> "Bringing your old access point back…"
-            Errand.SIMS_OFF -> if (state.wantsSimsOff) "Switching your SIMs off…" else "Reconnecting Jio…"
-            Errand.SIMS_ON -> if (state.wantsQuiet) "Reconnecting Jio…" else "Switching your SIMs on…"
+            Errand.SIMS_OFF -> when {
+                state.wantsJioOff -> "Switching Jio off…"
+                state.wantsSimsOff -> "Switching your SIMs off…"
+                else -> "Letting calls in again…"
+            }
+            Errand.SIMS_ON -> "Switching your SIMs on…"
         }
     }
 
