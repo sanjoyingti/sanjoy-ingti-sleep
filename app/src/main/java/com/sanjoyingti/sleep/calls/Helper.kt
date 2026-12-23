@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import com.sanjoyingti.sleep.apps.CutRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -107,7 +108,7 @@ class Helper(private val context: Context) : Shell {
         ParcelFileDescriptor.AutoCloseInputStream(this).bufferedReader().use { it.readText() }
 
     companion object {
-        const val PACKAGE = "moe.shizuku.privileged.api"
+        const val PACKAGE = CutRules.SHIZUKU
 
         /** The version code of 13.6.0. */
         private const val GOOD_FROM = 1086L

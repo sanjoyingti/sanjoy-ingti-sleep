@@ -29,7 +29,7 @@ permission.
 
 The push services (Google Play services, Samsung Push) are cut off too, because WhatsApp and
 Messenger are woken up through them when someone calls. Text messages and normal phone calls are not
-affected by this switch.
+affected by this switch, and neither is Shizuku (see below).
 
 **Busy** declines every call before the phone rings, using Android's call screening. It needs to be
 the caller ID and spam app, and may see your contacts, because Android otherwise lets calls from

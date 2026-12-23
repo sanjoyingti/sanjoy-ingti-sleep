@@ -51,9 +51,12 @@ object CutRules {
         "com.facebook.system",
     )
 
+    /** It reaches the phone's debugging through the network, and calls nobody. */
+    const val SHIZUKU = "moe.shizuku.privileged.api"
+
     /**
      * Never cut off: normal phone calls (including Wi-Fi calling and call settings), the browser's
-     * downloads, and the sign-in page some Wi-Fi networks show.
+     * downloads, the sign-in page some Wi-Fi networks show, and Shizuku.
      */
     private val ESSENTIAL = setOf(
         "com.android.phone",
@@ -64,6 +67,7 @@ object CutRules {
         "com.android.providers.downloads",
         "com.android.captiveportallogin",
         "com.google.android.captiveportallogin",
+        SHIZUKU,
     )
 
     /** Android itself, the phone process, Bluetooth and so on all sit below this number. */

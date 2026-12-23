@@ -282,8 +282,10 @@ private fun CallsGroup(ui: HomeUi, actions: HomeActions) {
                 actions::setUp,
             )
         }
-        if (ui.steps.isNotEmpty()) StepList(ui, actions)
-        if (ui.keepsInternet && ui.callsOn && ui.mode == CallMode.NOT_REACHABLE && ui.isDone) CallsCut(ui, actions)
+        val isCut = ui.keepsInternet && ui.callsOn && ui.mode == CallMode.NOT_REACHABLE && ui.isDone
+        // A tick would be wrong after a call that got through all the same.
+        if (ui.steps.isNotEmpty() && !(isCut && ui.cut.works == false)) StepList(ui, actions)
+        if (isCut) CallsCut(ui, actions)
         if (ui.cut.isSlow && !ui.callsOn) {
             Warning("Calls to Jio may come in again, but the phone hasn't connected for them yet. If that stays so, restart it.")
         }

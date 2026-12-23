@@ -15,12 +15,12 @@ class AppCatalog(private val context: Context) {
 
     private val pm: PackageManager = context.packageManager
 
-    /** Everything with an icon on the home screen, except this app. */
+    /** Everything with an icon on the home screen, except this app and Shizuku, which are never cut off. */
     fun launchable(): List<InstalledApp> =
         pm.queryIntentActivities(LAUNCHER, 0)
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
-            .filter { it.packageName != context.packageName }
+            .filter { it.packageName != context.packageName && it.packageName != CutRules.SHIZUKU }
             .map { InstalledApp(it.packageName, it.loadLabel(pm).toString()) }
             .sortedBy { it.label.lowercase() }
 

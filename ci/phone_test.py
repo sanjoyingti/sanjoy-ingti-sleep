@@ -1202,7 +1202,8 @@ def calls_can_come():
 
 
 def is_cut(seconds=60):
-    return reach(text="The calls to Jio are cut", timeout=seconds)
+    # The second one is there instead of a tick once a call has got through all the same.
+    return reach(text="The calls to Jio are cut|gentle way isn't enough", timeout=seconds)
 
 
 def cut():
@@ -1289,6 +1290,154 @@ def helper():
     check("nothing is changed yet", points() == JIO_POINTS, points())
     tap(text="^Not now$", scroll=False)
     check("not now means not now", not is_on("switch_calls") and points() == JIO_POINTS, points())
+
+
+def titles():
+    """Of everything in the notification shade."""
+    return sh("dumpsys notification --noredact | grep 'android.title='")
+
+
+def scroll_to(text, swipes=25):
+    """For the long lists of the phone's settings."""
+    w, h = screen()
+    for _ in range(swipes):
+        n = find(text=text)
+        if n:
+            return n
+        sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.45)} 300")
+        pause(0.7)
+    raise AssertionError(f"not in the list: {text}")
+
+
+def press(n):
+    x, y = centre(n)
+    sh(f"input tap {x} {y}")
+    pause(2)
+
+
+@section("Setting up Shizuku the way the app says, over Wi-Fi")
+def pairing():
+    """Everything a user does by hand, on the phone's real settings pages and with no more rights than a user."""
+    adb("uninstall", SHIZUKU)
+    with_jio()
+    with_jio_points()
+    sh("svc wifi enable; svc data enable; settings put global development_settings_enabled 1")
+    install(os.environ.get("SHIZUKU_APK", "shizuku.apk"))
+    # As root it would start Shizuku as root.
+    adb("unroot")
+    time.sleep(4)
+    adb("wait-for-device")
+    check("without more rights than a user", sh("id -un") == "shell", sh("id"))
+
+    # The user has apps cut off already, and that is not to stand in the way.
+    open_app()
+    to_top()
+    if not is_on("switch_apps"):
+        tap("switch_apps")
+        if wait_for("explain_continue", timeout=5):
+            tap("explain_continue", scroll=False)
+            if wait_for(text="^OK$", timeout=8):
+                tap(text="^OK$", scroll=False)
+    check("apps are cut off", wait_until(vpn_is_up, 20))
+    to_top()
+    tap("mode_not_reachable")
+    tap("way_calls")
+    to_top()
+    tap("switch_calls")
+    check("the app asks for Shizuku", wait_for("open_helper"), screen_text())
+    tap("open_helper")
+
+    # "In Shizuku, tap Pairing and allow its notifications."
+    tap(text="^Pairing$")
+    pause(2)
+    shot("70_pairing")
+    if wait_for(text="(?i)^notification options$", timeout=4):
+        tap(text="(?i)^notification options$")
+        pause(2)
+        shot("70_notifications")
+        n = find(text="^All .*notifications$") or find(text="(?i)notifications")
+        press(n)
+        sh("input keyevent BACK")
+        pause(2)
+    shot("70_pairing_allowed")
+    check("Shizuku waits for the pairing", wait_until(lambda: "Searching for pairing service" in titles(), 15), titles())
+
+    # "In the developer options, tap the words Wireless debugging ... Switch it on there and tap Pair device ..."
+    open_app()
+    tap("open_developer")
+    pause(2)
+    press(scroll_to("^Wireless debugging$"))
+    shot("71_wireless")
+    press(wait_for(text="^Use wireless debugging$"))
+    if wait_for(text="^Allow$", timeout=8):
+        shot("71_allow_network")
+        tap(text="^Allow$", scroll=False)
+    pause(3)
+    shot("71_wireless_on")
+    tap(text="^Pair device with pairing code$")
+    code = wait_for(text=r"^\d{6}$")
+    shot("72_code")
+    check("the phone shows a code", code, screen_text())
+
+    # "Pull down the notifications and type that code into the one from Shizuku."
+    check("Shizuku has found it, although apps are cut off",
+          wait_until(lambda: "Pairing service found" in titles(), 40), titles())
+    sh("cmd statusbar expand-notifications")
+    pause(2)
+    shot("73_shade")
+    tap(text="(?i)^enter pairing code$", scroll=False)
+    pause(1.5)
+    sh(f"input text {code['text']}")
+    pause(1)
+    shot("73_typed")
+    send = find(text="(?i)^send$")
+    press(send) if send else sh("input keyevent ENTER")
+    check("they are paired", wait_until(lambda: "Pairing successful" in titles(), 30), titles())
+    sh("cmd statusbar collapse")
+
+    # "Go back to Shizuku and tap Start."
+    open_app()
+    tap("open_helper")
+    pause(2)
+    shot("74_shizuku")
+    if not find(text="^Start$"):
+        sh("input keyevent BACK")
+        pause(2)
+    tap(text="^Start$")
+    check("Shizuku starts", wait_until(lambda: sh("pidof shizuku_server"), 40), screen_text())
+    pause(6)
+    shot("75_started")
+    print("  ", sh("ps -AZ | grep shizuku_server"), flush=True)
+    open_app()
+    check("the app sees it", wait_for("ask_helper"), screen_text())
+    tap("ask_helper")
+    tap(text="(?i)allow all the time", scroll=False)
+    if wait_for("explain_continue", timeout=10):
+        tap("explain_continue", scroll=False)
+    check("and cuts the calls to Jio", is_cut(), screen_text())
+
+    # Away from home: no Wi-Fi any more.
+    sh("svc wifi disable")
+    pause(45)
+    print("  wireless debugging:", sh("settings get global adb_wifi_enabled"), "USB debugging:",
+          sh("settings get global adb_enabled"), flush=True)
+    check("Shizuku goes on without Wi-Fi", sh("pidof shizuku_server"), sh("ps -A | grep -i shizuku"))
+    open_app()
+    to_top()
+    tap("switch_calls")
+    check("calls can be let in without Wi-Fi", wait_until(lambda: points() == JIO_POINTS, 60), points())
+    to_top()
+    tap("switch_calls")
+    check("and cut again", is_cut() and points()[1][1] == "ims.sleep-off", points())
+    to_top()
+    tap("switch_calls")
+    wait_until(lambda: points() == JIO_POINTS, 60)
+    to_top()
+    tap("switch_apps")
+    sh("svc wifi enable")
+    adb("root")
+    time.sleep(4)
+    adb("wait-for-device")
 
 
 @section("Not reachable, with Jio's internet on")
@@ -1471,6 +1620,7 @@ def stronger():
     open_app()
     check("and the switch is off", not is_on("switch_calls"), screen_text())
     check("the next time the gentle way is used again", cut() and points()[1][1] == "ims.sleep-off", points())
+    check("and it says that this was not enough", reach(text="and it restarted after the stronger one"), screen_text())
     to_top()
     tap("switch_calls")
     check("everything is as before", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
@@ -1655,7 +1805,7 @@ def main():
     serve()
     steps = [prepare, first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
              set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission,
-             helper, keep_internet, helper_gone, cut_restart, stronger, shapes, takeover, old_divert, update,
+             helper, pairing, keep_internet, helper_gone, cut_restart, stronger, shapes, takeover, old_divert, update,
              pictures, crashes]
     only = os.environ.get("ONLY")
     for step in steps:

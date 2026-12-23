@@ -239,6 +239,8 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
                     callsStopped = callsStopped && !wantsCallsCut,
                     stronger = stronger && !byItself,
                     strongerFailed = strongerFailed || byItself,
+                    // Back to the gentle way, which was not enough before.
+                    cutWorks = if (byItself) false else cutWorks,
                 )
             }
             return if (byItself) {

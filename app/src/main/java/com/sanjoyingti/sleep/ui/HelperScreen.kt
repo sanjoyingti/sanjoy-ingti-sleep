@@ -153,7 +153,8 @@ private fun setUp(ui: HelperUi, actions: HelperActions) = listOf(
         done = ui.runs,
         texts = listOfNotNull(
             "In Shizuku, tap Pairing and allow its notifications.",
-            "In the developer options, open Wireless debugging, switch it on and tap Pair device with pairing code.",
+            "In the developer options, tap the words Wireless debugging, not the switch next to them. Switch it on " +
+                "there and tap Pair device with pairing code.",
             "Pull down the notifications and type that code into the one from Shizuku.",
             "Go back to Shizuku and tap Start.",
             ONCE_MORE.takeIf { ui.cameBackWithout },
