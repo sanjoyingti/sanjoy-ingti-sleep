@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
                         canPress = canPress,
                         hasShortcut = hasShortcut,
                         cameBackWithout = beenToAccessibility,
-                        byHand = byHand(state, lines),
+                        byHand = byHand(state, lines).takeUnless { setsUpHelper(afterSetup) },
                         onAllowPhone = { request(askPhone, Sims.PERMISSION) },
                         onOpenWifi = ::openWifi,
                         onOpenAccessibility = ::openAccessibility,
@@ -374,7 +374,8 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
         val cutStep = CutStep(
             cutting = state.wantsCallsCut,
             done = state.wantsCallsCut && isCut && cutting !is Cutter.Status.Working,
-            underWay = cutting is Cutter.Status.Working || state.settingUp && work is Autopilot.Status.Working,
+            underWay = cutting is Cutter.Status.Working || cutter.helper.state.value == HelperState.STARTING ||
+                state.settingUp && work is Autopilot.Status.Working,
         ).takeIf { lines.isNotEmpty() && (state.wantsCallsCut || state.hasCut) }
         val steps = Steps.of(state, lines, underWay = work is Autopilot.Status.Working) + listOfNotNull(cutStep)
         val done = steps.isNotEmpty() && steps.all { it.done }
@@ -599,6 +600,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
     }
 
     private fun leaveSetup() {
+        store.update { copy(settingUp = false) }
         afterSetup = null
         beenToAccessibility = false
         screen = Screen.HOME

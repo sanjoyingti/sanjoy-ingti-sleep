@@ -61,7 +61,9 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
             var wasCut = isCutNow()
             // What changes while it is at work is looked at afterwards, all at once.
             combine(context.store.state, helper.state, helper.wifi.watch(), line.open, tries) { _, _, _, _, _ -> }.conflate().collect {
-                if (isDue(context.store.now) && canWork()) work() else noticeReset()
+                val isDue = isDue(context.store.now)
+                if (!isDue) isAsked = false
+                if (isDue && canWork()) work() else noticeReset()
                 if (isLineOpen()) _isSlow.value = false
                 // The phone may also bring its connection for calls back by itself.
                 if (isCutNow() != wasCut) {
@@ -184,7 +186,8 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         cut.close(subscription, network(subscription), before) { noted ->
             context.store.update { copy(closed = Closed(noted, isComplete = false, sawLine)) }
         }
-        context.store.now.closed?.let { helper.keepForLast(cut.openLater(it.before)) }
+        // Only for the worst case, so it is no reason to give up when that does not work.
+        context.store.now.closed?.let { runCatching { helper.keepForLast(cut.openLater(it.before)) } }
         // A call that is under way keeps the connection up until it ends.
         val isGone = !sawLine || waitFor(GOES_WITHIN) { !line.isOpen(subscription) || isOutdated(wanted) }
         // It stays marked as incomplete then, and what was closed is opened again.

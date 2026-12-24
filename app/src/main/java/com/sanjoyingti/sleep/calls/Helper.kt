@@ -84,8 +84,8 @@ class Helper(private val context: Context) : Shell {
 
     /** @return whether it runs. */
     private fun lookNow(): Boolean {
-        val version = line()?.version()
-        if (version != null && version != VERSION) renew()
+        var version = line()?.version()
+        if (version != null && version != VERSION) version = renew()
         _state.value = when {
             version != null -> HelperState.READY
             mayStart -> HelperState.STOPPED
@@ -96,10 +96,15 @@ class Helper(private val context: Context) : Shell {
 
     private fun line(): KeeperLine? = prefs.getString(SECRET, null)?.let { KeeperLine(prefs.getInt(PORT, 0), it) }
 
-    /** The app was updated, so the program of the old version makes room for that of the new one. */
-    private fun renew() {
+    /**
+     * The app was updated, so the program of the old version makes room for that of the new one.
+     *
+     * @return the version that runs after that.
+     */
+    private fun renew(): String? {
         runCatching { line()?.ask(listOf(Keeper.RENEW, context.applicationInfo.sourceDir, VERSION)) }
         if (waitFor(VERSION::equals)) tellLast()
+        return line()?.version()
     }
 
     private fun waitFor(version: (String?) -> Boolean): Boolean {
