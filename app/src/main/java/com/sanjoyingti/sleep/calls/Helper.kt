@@ -3,7 +3,6 @@ package com.sanjoyingti.sleep.calls
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.edit
@@ -168,13 +167,15 @@ class Helper(private val context: Context) : Shell {
     /** Where it was started before, so the phone won't ask whether to allow wireless debugging there. */
     private val places: Set<String> get() = prefs.getStringSet(PLACES, null).orEmpty()
 
+    val knowsPlace: Boolean get() = wifi.mark in places
+
     /**
      * The same without bothering the user, and only as long as they have not switched the developer options off.
      *
      * @return whether it makes sense to try that again later.
      */
     suspend fun startQuietly(): Boolean {
-        if (state.value == HelperState.STOPPED && hasDeveloperOptions && wifi.mark in places) start()
+        if (state.value == HelperState.STOPPED && hasDeveloperOptions && knowsPlace) start()
         return state.value == HelperState.STOPPED && hasDeveloperOptions
     }
 
@@ -221,8 +222,9 @@ class Helper(private val context: Context) : Shell {
         line.run("settings put global ${Settings.Global.ADB_ENABLED} 1")
         // Otherwise the phone forgets the app after a week.
         line.run("settings put global $FORGETS_AFTER 0")
-        // Samsung starts debugging anew when USB changes to file transfer, which it does each time the phone is unlocked.
-        if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) line.run("svc usb setScreenUnlockedFunctions")
+        // USB only charges until the user chooses something else. Where it is set to file transfer, which is so on Galaxy
+        // phones, debugging would end and start anew each time the phone is unlocked.
+        line.run("svc usb setScreenUnlockedFunctions")
     }
 
     private fun launch(line: DebuggingLine) {

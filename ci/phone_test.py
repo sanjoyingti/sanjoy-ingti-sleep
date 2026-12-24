@@ -1701,7 +1701,7 @@ def pictures():
               "jio_ready jio_working jio_done jio_others_ring jio_no_internet jio_only jio_stuck jio_cleaning "
               "jio_not_cleaned jio_back jio_back_cleaning "
               "cut_ready cut_working cut_check cut_check_airtel cut_done cut_fails cut_fails_too cut_new cut_lost "
-              "cut_blocked cut_no_wifi cut_stuck cut_back cut_back_no_wifi "
+              "cut_blocked cut_no_wifi cut_new_network cut_stuck cut_back cut_back_no_wifi "
               "old_divert allow_phone allow allow_shortcut allow_back allow_restricted allow_helper allow_helper_first "
               "allow_helper_wifi allow_helper_shortcut").split()
     for scene in scenes:

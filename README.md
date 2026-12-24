@@ -96,8 +96,7 @@ What stays changed on the phone:
 - The app has the permission `WRITE_SECURE_SETTINGS`, which it uses to switch wireless debugging on for the few seconds
   it takes to start the helper, together with the two switches above.
 - The phone remembers your Wi-Fi and this app for wireless debugging. Normally it would forget the app after a week.
-- On Galaxy phones, USB only charges until you choose something else. Otherwise the phone would end the helper each
-  time it is unlocked.
+- USB only charges until you choose something else. Otherwise a Galaxy would end the helper each time it is unlocked.
 
 Switching the developer options off switches USB debugging off as well, and a week later the phone forgets the app.
 

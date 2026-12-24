@@ -159,6 +159,7 @@ class PreviewActivity : ComponentActivity() {
     private fun home(scene: String): HomeUi = when (scene) {
         "cut_ready" -> cut(done = false).copy(callsOn = false, steps = emptyList(), appsOn = false)
         "cut_working" -> cut(done = false, working = true)
+        "cut_new_network" -> cut(done = false, working = true).run { copy(cut = cut.copy(asksForNetwork = true)) }
         "cut_check" -> cut(done = true)
         "cut_check_airtel" -> cut(done = true).copy(others = listOf("Airtel"), lineNames = names)
         "cut_done" -> cut(done = true, works = true)

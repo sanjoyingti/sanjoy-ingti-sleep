@@ -73,6 +73,8 @@ data class CutUi(
     val helper: HelperState,
     /** The helper only starts with that. */
     val hasWifi: Boolean = true,
+    /** It is about to start on a Wi-Fi network that the phone may not allow wireless debugging on yet. */
+    val asksForNetwork: Boolean = false,
     /** What a call from another phone showed, or null before that. */
     val works: Boolean?,
     val stronger: Boolean,
@@ -442,6 +444,9 @@ private fun CallsCutText(ui: HomeUi) {
 
         // The SIM has to come on first.
         ui.isUnderWay && ui.cutStep?.underWay != true -> Quiet(AT_WORK)
+    }
+    if (ui.cut.asksForNetwork) {
+        Warning("If the phone asks whether to allow wireless debugging on this network, tick Always allow and tap Allow.")
     }
 }
 

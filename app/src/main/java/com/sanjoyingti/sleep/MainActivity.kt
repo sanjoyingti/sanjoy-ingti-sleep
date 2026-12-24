@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity(), HomeActions, Pages {
             cut = CutUi(
                 helper = helper,
                 hasWifi = hasWifi,
+                asksForNetwork = helper == HelperState.STARTING && !cutter.helper.knowsPlace,
                 works = state.cutWorks,
                 stronger = state.stronger,
                 strongerFailed = state.strongerFailed,
