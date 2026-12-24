@@ -241,7 +241,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone, Debu
     override val hasDeveloperOptions: Boolean get() = context.cutter.helper.hasDeveloperOptions
 
     override fun debugPage(): DebugPage? = SimSwitchService.connected.value?.let { service ->
-        service.pieces(withQuestions = true).takeIf { it.isNotEmpty() }?.let { DebugPage(it, words) }
+        service.pieces(withQuestions = true).takeIf { it.isNotEmpty() }?.let { DebugPage(it, words, service.isCovered()) }
     }
 
     override suspend fun openAboutPhone(): Boolean = openFromAnywhere(Pages::openAboutPhone)

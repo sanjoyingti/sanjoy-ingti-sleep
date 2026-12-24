@@ -81,6 +81,13 @@ class SimSwitchService : AccessibilityService() {
         return pieces
     }
 
+    /** Something else than these pages or a question has the screen now. */
+    fun isCovered(): Boolean {
+        val focused = runCatching { windows }.getOrNull().orEmpty().firstOrNull { it.isFocused } ?: return false
+        val root = focused.root ?: return true
+        return root.packageName?.toString() !in PAGES && !root.isQuestion()
+    }
+
     /** Not the status bar and whatever else belongs to the same part of the phone. */
     private fun AccessibilityNodeInfo.isQuestion() = packageName?.toString() == QUESTIONS &&
         findAccessibilityNodeInfosByViewId(SimPage.YES_BUTTON).orEmpty().isNotEmpty()

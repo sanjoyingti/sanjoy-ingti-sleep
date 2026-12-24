@@ -1547,6 +1547,7 @@ def helped():
     if uid(PKG):
         adb("uninstall", PKG)
     check("the app installs", "Success" in install(sys.argv[1]))
+    pause(10)  # Android is still busy forgetting the choices for the one that is gone.
     allow_everything()
     with_jio()
     with_jio_points()
@@ -1588,7 +1589,8 @@ def helped():
         sh(f"input tap {x} {y}")
         pause(4)
         shot(f"82_help_{y}")
-    check("as soon as the code is there, the app goes on by itself", wait_until(keeper, 90), sh("ps -A | grep -i sanjoy"))
+    check("as soon as the code is there, the app goes on by itself", wait_until(lambda: keeper().isdigit(), 90),
+          sh("ps -A | grep -i sanjoy"))
     check("it comes back", until_back(60))
     check("and the calls to Jio are cut", is_cut() and points()[1][1] == "ims.sleep-off", (screen_text(), points()))
     to_top()

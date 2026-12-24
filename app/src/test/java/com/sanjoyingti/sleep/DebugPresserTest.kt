@@ -29,6 +29,10 @@ private class PretendSettings(
     private val isGreyedOut: Boolean = false,
     /** A network that the phone does not trust yet. */
     private val asksForNetwork: Boolean = true,
+    /** Its question for that is another one than Android's own. */
+    private val asksStrangely: Boolean = false,
+    /** The PIN is asked for above the page, not on one of its own. */
+    private val pinAbove: Boolean = false,
     private var wrongCodes: Int = 0,
     private val pageTakes: Long = 600,
     private val wantsFinger: Boolean = false,
@@ -37,7 +41,7 @@ private class PretendSettings(
     private val names: DebugWords = DebugWords(),
 ) : DebugPhone {
 
-    enum class Page { HOME, ABOUT, SOFTWARE, PIN, WARNING, OPTIONS, WIRELESS, NETWORK, CODE }
+    enum class Page { HOME, ABOUT, SOFTWARE, PIN, WARNING, OPTIONS, WIRELESS, NETWORK, CODE, WRONG }
 
     private var clock = 0L
     private var page = Page.HOME
@@ -83,14 +87,16 @@ private class PretendSettings(
 
     override suspend fun openAboutPhone() = true.also { go(Page.ABOUT) }
 
-    override suspend fun openDeveloperOptions() = true.also { go(Page.OPTIONS) }
+    var timesOpened = 0
+
+    override suspend fun openDeveloperOptions() = true.also { go(Page.OPTIONS); timesOpened++ }
 
     override suspend fun say(what: Hint) {
         hints += what
     }
 
     override fun goBack() {
-        if (page == Page.CODE) page = Page.WIRELESS
+        if (page == Page.CODE || page == Page.WRONG) page = Page.WIRELESS
     }
 
     override fun whatElse() = "On the screen: something else"
@@ -98,22 +104,34 @@ private class PretendSettings(
     override suspend fun pair(port: Int, code: String): Boolean {
         clock += 1_000
         paired += port to code
-        if (wrongCodes-- > 0) return false
+        if (wrongCodes-- > 0) return false.also { go(Page.WRONG) }
         go(Page.WIRELESS)
         return true
     }
 
-    override fun debugPage(): DebugPage? = pieces()?.let { DebugPage(it, names) }
+    fun allowNetwork() {
+        check(page == Page.NETWORK) { "Nobody asks for that on $page" }
+        isWirelessOn = true
+        go(Page.WIRELESS)
+    }
+
+    private val isCovered get() = page == Page.PIN && pinAbove || page == Page.NETWORK && asksStrangely
+
+    override fun debugPage(): DebugPage? = pieces()?.let { DebugPage(it, names, isCovered) }
 
     private fun pieces(): List<Piece>? = when (page) {
         Page.HOME -> null
         Page.ABOUT -> listOf(title("About phone"), row("Legal information", 900)) + row(names.software.last(), 1100, "software") { go(Page.SOFTWARE) }
         Page.SOFTWARE -> software()
-        Page.PIN -> listOf(title("Confirm PIN"), Piece(null, "••", false, false, true, 900, 980, editable = true))
+        Page.PIN -> if (pinAbove) software() else listOf(title("Confirm PIN"), Piece(null, "••", false, false, true, 900, 980, editable = true))
         Page.WARNING -> question(names.warning.last(), "warning") { gotOptions() } + software().map { it.behind() }
         Page.OPTIONS -> options()
         Page.WIRELESS -> wireless()
-        Page.NETWORK -> network() + wireless().map { it.behind() }
+        Page.NETWORK -> if (asksStrangely) wireless() else network() + wireless().map { it.behind() }
+        Page.WRONG -> listOf(
+            Piece("a:id/title", "Couldn't pair", false, false, true, 800, 860),
+            Piece("android:id/button1", "OK", false, false, true, 1700, 1760, clickable = true, press = { error("not that button") }),
+        ) + wireless().map { it.behind() }
         Page.CODE -> listOf(
             Piece("a:id/title", "Pair with device", false, false, true, 800, 860),
             Piece("a:id/pairing_code", "0${paired.size}2 4${paired.size}7", false, false, true, 900, 960),
@@ -213,6 +231,22 @@ class DebugPresserTest {
     }
 
     @Test
+    fun `while the phone asks for the PIN above the page, nothing on the page is pressed`() {
+        val phone = PretendSettings(pinAbove = true, user = mapOf(100_000L to { enterPin() }))
+        assertNull(phone.work().first)
+        assertEquals(listOf(Hint.WORKING, Hint.PIN, Hint.WORKING), phone.hints)
+        assertEquals(7, phone.touched.count { it == "build" })
+    }
+
+    @Test
+    fun `a question about the network that it does not know is for the user`() {
+        val phone = PretendSettings(options = true, asksStrangely = true, user = mapOf(30_000L to { allowNetwork() }))
+        assertNull(phone.work().first)
+        assertEquals("nothing is pressed behind it", 1, phone.touched.count { it == "switch" })
+        assertEquals(listOf(Hint.WORKING, Hint.CODE, Hint.WORKING), phone.hints)
+    }
+
+    @Test
     fun `without a PIN the user has nothing to do`() {
         val phone = PretendSettings(hasPin = false)
         assertNull(phone.work().first)
@@ -267,6 +301,14 @@ class DebugPresserTest {
         )
         assertNull(phone.work().first)
         assertEquals(listOf(Hint.WORKING, Hint.CODE, Hint.WORKING), phone.hints)
+        assertEquals("the list is back where it was", 2, phone.timesOpened)
+    }
+
+    @Test
+    fun `a page that the app does not know at all stays as the user has left it`() {
+        val phone = PretendSettings(options = true, wirelessAt = 99, user = mapOf(3_000L to { go(PretendSettings.Page.PIN) }))
+        assertEquals(Why.NO_WAY, phone.work().first?.why)
+        assertEquals(listOf(Hint.WORKING, Hint.CODE), phone.hints)
     }
 
     @Test

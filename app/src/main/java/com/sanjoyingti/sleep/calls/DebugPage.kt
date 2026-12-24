@@ -20,13 +20,20 @@ class DebugWords(
  * wireless debugging itself, with whatever question is open above it.
  *
  * @param pieces everything on the screen that belongs to it, the topmost window first.
+ * @param isCovered something else has the screen, such as the question for the PIN, or one that the app does not know.
  */
-class DebugPage(private val pieces: List<Piece>, private val words: DebugWords) {
+class DebugPage(private val pieces: List<Piece>, private val words: DebugWords, isCovered: Boolean = false) {
 
     private fun Piece.isOneOf(names: List<String>) = names.any(::says)
 
+    /** The window with a question, if there is one. */
+    private val question: Int? = pieces.filter { it.id in BUTTONS }.minOfOrNull { it.window }
+
+    /** What is not behind a question. The rest is not to be pressed, just as nobody could with a finger. */
+    private val front: List<Piece> = if (isCovered) emptyList() else pieces.filter { question == null || it.window <= question }
+
     /** A line that can be pressed and says this. The title of a page says it too, but cannot be pressed. */
-    private fun line(names: List<String>): Piece? = pieces.firstOrNull { it.row >= 0 && it.isOneOf(names) }
+    private fun line(names: List<String>): Piece? = front.firstOrNull { it.row >= 0 && it.isOneOf(names) }
 
     // Wireless debugging
 
@@ -55,10 +62,10 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords) 
 
     /** The page about wireless debugging is open, not just the line that leads there. */
     val isWireless: Boolean
-        get() = line(words.wireless) == null && pieces.any { it.isOneOf(words.wireless) }
+        get() = line(words.wireless) == null && front.any { it.isOneOf(words.wireless) }
 
     /** The one that switches wireless debugging on, at the top of its page. */
-    val mainSwitch: Piece? get() = if (isWireless) pieces.filter { it.isSwitch }.minByOrNull { it.top } else null
+    val mainSwitch: Piece? get() = if (isWireless) front.filter { it.isSwitch }.minByOrNull { it.top } else null
 
     // The way there
 
@@ -70,9 +77,11 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords) 
 
     /** The longest list on the page, if it goes on. */
     fun list(down: Boolean): Piece? =
-        pieces.filter { if (down) it.goesDown else it.goesUp }.maxByOrNull { it.bottom - it.top }
+        front.filter { if (down) it.goesDown else it.goesUp }.maxByOrNull { it.bottom - it.top }
 
     // Questions
+
+    val hasQuestion: Boolean get() = question != null
 
     /** The button that agrees to use wireless debugging on this Wi-Fi network. */
     val allowNetwork: Piece?
@@ -95,8 +104,11 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords) 
     /** What tells one state of the page from another. */
     fun look(): List<Any?> = listOf(
         code, isWireless, mainSwitch?.checked, mainSwitch?.enabled, pairLine?.top, pairLine?.enabled, wirelessLine?.top,
-        softwareLine?.top, buildLine?.top, allowNetwork?.top, alwaysAllow?.checked, allowOptions?.top,
+        softwareLine?.top, buildLine?.top, allowNetwork?.top, alwaysAllow?.checked, allowOptions?.top, hasQuestion,
     )
+
+    /** There is something on the page that the app is looking for. */
+    val isKnown: Boolean get() = look().dropLast(1).any { it != null && it != false }
 
     /** The page in words, to find out why it was not understood. */
     fun describe(): String = pieces.inWords()
@@ -108,6 +120,9 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords) 
         val ADDRESS = Regex("""(?:\d+\.\d+\.\d+\.\d+|]):(\d{2,5})\b""")
 
         const val ALWAYS = ":id/alwaysUse"
+
+        /** What Android calls the buttons of a question. */
+        val BUTTONS = setOf(SimPage.YES_BUTTON, "android:id/button2", "android:id/button3")
     }
 }
 

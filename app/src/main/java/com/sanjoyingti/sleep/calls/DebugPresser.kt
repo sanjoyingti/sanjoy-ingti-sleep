@@ -56,6 +56,9 @@ class DebugPresser(private val phone: DebugPhone) {
 
     private var hadOptions = phone.hasDeveloperOptions
     private var goesDown = true
+
+    /** The app does not find the way. */
+    private var isUpToUser = false
     private var refusals = 0
     private var said: Hint? = null
     private var last = ""
@@ -82,10 +85,20 @@ class DebugPresser(private val phone: DebugPhone) {
 
             // While a page comes up or goes, a look at it can be wrong. So it takes two that agree.
             val look = page?.look()
-            if (look != lastLook) gotOnAt = now else if (page != null) goOn(page)?.let { return it.trouble }
+            if (look != lastLook) {
+                gotOnAt = now
+                if (page?.isKnown == true) isUpToUser = false
+            } else if (page != null) {
+                goOn(page)?.let { return it.trouble }
+            }
             lastLook = look
 
-            if (now - start > PATIENCE || now - seenAt > PAGE_PATIENCE) {
+            if (!isUpToUser && !waitsForPin && standsStill(USER_HELPS_AFTER)) {
+                isUpToUser = true
+                // Looking for it has moved the list. This brings back into view what the user needs.
+                if (page != null && pressed == LIST && !open()) return Trouble(null, Why.NO_WAY, last)
+            }
+            if (now - start > PATIENCE || !waitsForPin && now - seenAt > PAGE_PATIENCE) {
                 return Trouble(null, Why.NO_WAY, last.ifEmpty(phone::whatElse))
             }
             say(hint())
@@ -99,9 +112,11 @@ class DebugPresser(private val phone: DebugPhone) {
 
     private fun standsStill(millis: Long): Boolean = phone.now() - gotOnAt > millis
 
+    private val waitsForPin: Boolean get() = !hadOptions && pressed == BUILD && times >= TAPS
+
     private fun hint(): Hint = when {
-        !hadOptions && pressed == BUILD && times >= TAPS -> Hint.PIN
-        !standsStill(USER_HELPS_AFTER) -> Hint.WORKING
+        waitsForPin -> Hint.PIN
+        !isUpToUser -> Hint.WORKING
         hadOptions -> Hint.CODE
         else -> Hint.BUILD_NUMBER
     }
@@ -128,6 +143,12 @@ class DebugPresser(private val phone: DebugPhone) {
 
             page.allowOptions != null -> if (since > ANSWERS_AFTER) press("warning", page.allowOptions)
 
+            // The phone says that the code was wrong.
+            page.hasQuestion && refusals > 0 -> if (since > GOES_ON_WITHIN) {
+                phone.goBack()
+                press("another code") {}
+            }
+
             page.pairLine != null -> if (page.pairLine?.enabled == true && since > GOES_ON_WITHIN) press("pair", page.pairLine)
 
             switch?.checked == false || page.wirelessLine != null -> {
@@ -144,10 +165,10 @@ class DebugPresser(private val phone: DebugPhone) {
 
             !hadOptions && page.softwareLine != null -> if (since > GOES_ON_WITHIN) press("software", page.softwareLine)
 
-            // By then it is up to the user, and the page is not to move under their finger.
-            !standsStill(USER_HELPS_AFTER) && since > SCROLLS_EVERY -> {
+            // The page is not to move under the user's finger.
+            !isUpToUser && since > SCROLLS_EVERY -> {
                 val list = page.list(goesDown)
-                if (list == null) goesDown = !goesDown else press("list") { list.hands.scroll(goesDown) }
+                if (list == null) goesDown = !goesDown else press(LIST) { list.hands.scroll(goesDown) }
             }
         }
         return null
@@ -177,6 +198,7 @@ class DebugPresser(private val phone: DebugPhone) {
 
     private companion object {
         const val BUILD = "build number"
+        const val LIST = "list"
 
         /** So many on the build number bring the developer options. */
         const val TAPS = 7
