@@ -1164,8 +1164,16 @@ def demand_keys():
         key = f.read().strip()
     file = "/data/misc/adb/adb_keys"
     root(f"mkdir -p /data/misc/adb; grep -qs '{key[:80]}' {file} || echo '{key}' >> {file}; "
-         f"chown system:shell {file}; chmod 640 {file}; restorecon {file}; setprop ro.adb.secure 1")
-    print("  the phone asks for keys:", sh("getprop ro.adb.secure"), flush=True)
+         f"chown system:shell {file}; chmod 640 {file}; restorecon {file}")
+    # Nothing may change this property once the phone runs, so its value is changed right where it is kept. That is
+    # 92 bytes before the name.
+    name = "ro.adb.secure"
+    for area in root(f"grep -l {name} /dev/__properties__/* 2>/dev/null").split():
+        at = re.search(r"^(\d+):", root(f"grep -abo {name} {area}"))
+        if at and "properties__/property_info" not in area:
+            root(f"[ \"$(dd if={area} bs=1 skip={int(at[1]) - 92} count=1 2>/dev/null)\" = 0 ] && "
+                 f"printf 1 | dd of={area} bs=1 seek={int(at[1]) - 92} conv=notrunc 2>/dev/null")
+    print("  the phone asks for keys:", sh(f"getprop {name}"), flush=True)
 
 
 def focus():
@@ -1353,7 +1361,9 @@ def self_setup():
     tap("switch_calls")
     wait_until(lambda: points() == JIO_POINTS, 60)
     to_top()
-    tap("switch_apps")
+    if is_on("switch_apps"):
+        tap("switch_apps")
+    check("everything is as before", wait_for(text="Everyone can reach you"), screen_text())
     sh("svc wifi enable")
 
 

@@ -283,7 +283,7 @@ class Helper(private val context: Context) : Shell {
         const val PLACES = "places"
         const val LAST = "last"
 
-        const val TRIES = 3
+        const val TRIES = 4
         const val STAYS_FOR = 2_500L
         const val KNOWS_WITHIN = 2_000L
 
