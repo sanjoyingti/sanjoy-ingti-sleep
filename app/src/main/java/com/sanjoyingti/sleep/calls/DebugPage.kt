@@ -11,8 +11,9 @@ class DebugWords(
     val software: List<String> = listOf("Software information"),
     val build: List<String> = listOf("Build number"),
     val warning: List<String> = listOf("Allow development settings?", "Allow development settings"),
-    val wireless: List<String> = listOf("Wireless debugging"),
+    val wireless: List<String> = listOf("Wireless debugging", "Wi-Fi debugging"),
     val pairWithCode: List<String> = listOf("Pair device with pairing code"),
+    val network: List<String> = listOf("Allow wireless debugging on this network?"),
 )
 
 /**
@@ -57,12 +58,14 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords, 
     private fun portIn(window: Int): Int? = pieces.filter { it.window == window }
         .firstNotNullOfOrNull { ADDRESS.find(it.text.orEmpty())?.groupValues?.get(1)?.toInt() }
 
-    /** It is greyed out until wireless debugging has started. */
+    /** It is only there while wireless debugging is on, and greyed out until that has started. */
     val pairLine: Piece? get() = line(words.pairWithCode)
 
     /** The page about wireless debugging is open, not just the line that leads there. */
     val isWireless: Boolean
-        get() = line(words.wireless) == null && front.any { it.isOneOf(words.wireless) }
+        get() = line(words.wireless) == null && front.any { it.isOneOf(words.wireless) || it.isLabelled(words.wireless) }
+
+    private fun Piece.isLabelled(names: List<String>) = names.any { it.equals(label?.trim(), ignoreCase = true) }
 
     /**
      * The one that switches wireless debugging on, at the top of its page. In case a phone only shows the bar around it,
@@ -97,9 +100,10 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords, 
         get() = pieces.firstOrNull { it.isSwitch && isAboutNetwork(it.window) }
 
     /** Only this question has a box to tick for always. */
-    private fun isAboutNetwork(window: Int) =
-        pieces.any { it.window == window && it.id == SimPage.YES_BUTTON } &&
-            pieces.any { it.window == window && it.isSwitch && it.id?.endsWith(ALWAYS) == true }
+    private fun isAboutNetwork(window: Int) = pieces.filter { it.window == window }.let { question ->
+        question.any { it.id == SimPage.YES_BUTTON } &&
+            question.any { it.isSwitch && it.id?.endsWith(ALWAYS) == true || it.isOneOf(words.network) }
+    }
 
     /** The button that agrees to have developer options. */
     val allowOptions: Piece?
@@ -134,12 +138,14 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords, 
 /** Asks the phone's settings what they call these things. */
 @SuppressLint("DiscouragedApi") // They are in another app, so there is no other way.
 fun debugWords(context: Context): DebugWords {
-    val settings = "com.android.settings"
-    val texts = runCatching { context.packageManager.getResourcesForApplication(settings) }.getOrNull()
-
-    fun named(vararg names: String): List<String> = names.mapNotNull { name ->
-        runCatching { texts?.getString(texts.getIdentifier(name, "string", settings)) }.getOrNull()?.takeIf(String::isNotBlank)
+    fun namedBy(app: String, vararg names: String): List<String> {
+        val texts = runCatching { context.packageManager.getResourcesForApplication(app) }.getOrNull() ?: return emptyList()
+        return names.mapNotNull { name ->
+            runCatching { texts.getString(texts.getIdentifier(name, "string", app)) }.getOrNull()?.takeIf(String::isNotBlank)
+        }
     }
+
+    fun named(vararg names: String) = namedBy("com.android.settings", *names)
 
     val english = DebugWords()
     return DebugWords(
@@ -148,5 +154,6 @@ fun debugWords(context: Context): DebugWords {
         warning = named("dev_settings_warning_title") + english.warning,
         wireless = named("enable_adb_wireless", "adb_wireless_settings") + english.wireless,
         pairWithCode = named("adb_pair_method_code_title") + english.pairWithCode,
+        network = namedBy("com.android.systemui", "wifi_debugging_title") + english.network,
     )
 }

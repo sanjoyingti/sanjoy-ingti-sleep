@@ -149,7 +149,10 @@ class DebugPresser(private val phone: DebugPhone) {
                 press("another code") {}
             }
 
-            page.pairLine != null -> if (page.pairLine?.enabled == true && since > GOES_ON_WITHIN) press("pair", page.pairLine)
+            page.pairLine?.enabled == true -> if (since > GOES_ON_WITHIN) press("pair", page.pairLine)
+
+            // It is on, but has not started yet.
+            page.pairLine != null && (switch == null || switch.checked || !switch.isSwitch) -> Unit
 
             switch?.checked == false || page.wirelessLine != null -> {
                 val next = switch ?: page.wirelessLine!!

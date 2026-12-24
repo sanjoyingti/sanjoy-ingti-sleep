@@ -36,6 +36,12 @@ private class PretendSettings(
     /** The switch at the top of a page cannot be told from the bar around it. */
     private val hasOnlyBar: Boolean = false,
     private var isWirelessOn: Boolean = false,
+    /** The line for pairing is always there, and greyed out until wireless debugging has started. */
+    private val greysOutPairing: Boolean = false,
+    /** Wireless debugging takes this long to start once it is on. */
+    private val startsWithin: Long = 0,
+    /** The box to tick for always has another name than usual. */
+    private val alwaysId: String = "android:id/alwaysUse",
     private var wrongCodes: Int = 0,
     private val pageTakes: Long = 600,
     private val wantsFinger: Boolean = false,
@@ -113,7 +119,7 @@ private class PretendSettings(
 
     fun allowNetwork() {
         check(page == Page.NETWORK) { "Nobody asks for that on $page" }
-        isWirelessOn = true
+        isOn()
         go(Page.WIRELESS)
     }
 
@@ -166,22 +172,32 @@ private class PretendSettings(
             true, 400, 480, row = 2, clickable = true, press = hand("switch") { if (isWirelessOn) isWirelessOn = false else switchOn() },
         )
         val off = listOf(title(names.wireless.last()), Piece(null, "Off", false, false, true, 400, 480, row = 2), switch)
-        if (!isWirelessOn) return off
-        return listOf(
-            title(names.wireless.last()), switch,
-            Piece(null, "192.168.31.7:37123", false, false, true, 900, 960, row = 4),
-        ) + row(names.pairWithCode.last(), 1200, "pair") { go(Page.CODE) }
+        val hasStarted = isWirelessOn && clock >= onSince + startsWithin
+        val pair = Piece(
+            null, names.pairWithCode.last(), false, false, hasStarted, 1200, 1260, row = 1200,
+            press = finger("pair") { go(Page.CODE) }, hands = hands("pair") { go(Page.CODE) },
+        )
+        if (!isWirelessOn) return if (greysOutPairing) off + pair else off
+        val address = if (hasStarted) "192.168.31.7:37123" else "Unavailable"
+        return listOf(title(names.wireless.last()), switch, Piece(null, address, false, false, true, 900, 960, row = 4), pair)
     }
 
+    private var onSince = 0L
+
     private fun switchOn() {
-        if (asksForNetwork) go(Page.NETWORK) else isWirelessOn = true
+        if (asksForNetwork) go(Page.NETWORK) else isOn()
+    }
+
+    private fun isOn() {
+        isWirelessOn = true
+        onSince = clock
     }
 
     private fun network() = question("Allow wireless debugging on this network?", "network") {
         check(always) { "The box was not ticked" }
-        isWirelessOn = true
+        isOn()
         go(Page.WIRELESS)
-    } + Piece("android:id/alwaysUse", "Always allow on this network", true, always, true, 1500, 1560, press = hand("always") { always = true })
+    } + Piece(alwaysId, "Always allow on this network", true, always, true, 1500, 1560, press = hand("always") { always = true })
 
     private fun question(text: String, name: String, yes: () -> Unit) = listOf(
         Piece("android:id/alertTitle", text, false, false, true, 1300, 1360),
@@ -278,6 +294,26 @@ class DebugPresserTest {
         val on = PretendSettings(options = true, hasOnlyBar = true, isWirelessOn = true)
         assertNull(on.work().first)
         assertFalse("switch" in on.touched)
+    }
+
+    @Test
+    fun `lines that are greyed out until wireless debugging has started`() {
+        for (onlyBar in listOf(true, false)) for (takes in listOf(0L, 9_000L)) {
+            val phone = PretendSettings(options = true, greysOutPairing = !onlyBar, hasOnlyBar = onlyBar, startsWithin = takes)
+            assertNull(phone.work().first)
+            assertEquals("$onlyBar $takes", 1, phone.touched.count { it == "switch" })
+            assertEquals(1, phone.touched.count { it == "pair" })
+            assertEquals(listOf(Hint.WORKING), phone.hints)
+        }
+    }
+
+    @Test
+    fun `it knows the question about the network by its words as well`() {
+        val phone = PretendSettings(options = true, alwaysId = "com.android.systemui:id/checkbox")
+        assertNull(phone.work().first)
+        assertEquals(1, phone.touched.count { it == "always" })
+        assertEquals(1, phone.touched.count { it == "network" })
+        assertEquals(listOf(Hint.WORKING), phone.hints)
     }
 
     @Test
