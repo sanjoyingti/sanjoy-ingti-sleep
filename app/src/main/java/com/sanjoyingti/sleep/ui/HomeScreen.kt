@@ -732,11 +732,18 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
         Why.GREYED_OUT ->
             "The phone doesn't let anyone switch on wireless debugging. In the phone's settings, under Security and " +
                 "privacy, switch off Auto Blocker. Then try again."
-        Why.NOT_PAIRED -> "The phone did not accept the app's answer to its code."
+        // On Galaxy phones that took over the settings of an older one, this has helped with other apps that pair.
+        Why.NOT_PAIRED ->
+            "The phone did not accept the app's answer to its code. Switch Developer options off in the phone's settings, " +
+                "restart the phone and try again."
         Why.NO_DEBUGGING ->
-            "The phone's wireless debugging did not start. If the phone asks whether to allow it on this network, tap Allow."
+            "The phone's wireless debugging did not start. If the phone asks whether to allow it on this network, tap " +
+                "Allow. If it doesn't ask, restart the phone and try again."
         Why.FORGOTTEN -> "The phone doesn't know the app any more, so the app has to set itself up again."
-        Why.NO_HELPER -> "The part of the app that cuts the calls did not start. The phone says: $at"
+        Why.NO_HELPER -> listOfNotNull(
+            "The part of the app that cuts the calls did not start. Restart the phone and try again.",
+            at.takeIf(String::isNotBlank)?.let { "The phone says: $it" },
+        ).joinToString(" ")
         Why.STILL_OPEN -> "The gentle way does nothing on this phone: its connection for calls stays up."
         Why.MISTAKE -> "Something in the app itself went wrong."
     }

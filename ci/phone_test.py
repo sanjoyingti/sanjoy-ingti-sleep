@@ -1768,6 +1768,7 @@ def from_shizuku():
 
 @section("Coming from version 1.0 with a divert")
 def old_divert():
+    without_jio()  # Jio has another code for that.
     sh(f"am force-stop {PKG}")
     old = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
