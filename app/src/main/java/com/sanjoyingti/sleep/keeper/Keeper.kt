@@ -154,7 +154,12 @@ object Keeper {
         }.start().waitFor(5, TimeUnit.SECONDS)
     }
 
-    /** Lets go of whoever starts it, so it does not end together with that. Everything else is in the environment. */
-    fun startCommand(name: String): String =
+    /**
+     * Lets go of whoever starts it, so it does not end together with that. Everything else is in the environment.
+     *
+     * The phone's debugging gives each command a terminal, and hangs up as soon as the command is through. That ends
+     * whatever still belongs to the terminal by then, unless it does not listen to that.
+     */
+    fun startCommand(name: String): String = "trap '' HUP; " +
         "(setsid app_process /system/bin --nice-name=$name ${Keeper::class.java.name} </dev/null >/dev/null 2>&1 &)"
 }

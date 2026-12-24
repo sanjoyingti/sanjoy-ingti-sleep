@@ -37,14 +37,20 @@ class Wifi(context: Context) {
             (routers + dhcpServerAddress?.hostAddress + domains).toSet().filterNotNull().sorted().joinToString(" ")
         }
 
+    /** [isOn], and every change of it. */
     fun watch(): Flow<Boolean> = callbackFlow {
         val watcher = object : ConnectivityManager.NetworkCallback() {
+            private val there = mutableSetOf<Network>()
+
             override fun onAvailable(network: Network) {
-                trySend(isOn)
+                there += network
+                trySend(true)
             }
 
+            // By now it may still be on the list that isOn looks at.
             override fun onLost(network: Network) {
-                trySend(isOn)
+                there -= network
+                trySend(there.isNotEmpty())
             }
         }
         trySend(isOn)

@@ -1,10 +1,13 @@
 package com.sanjoyingti.sleep.debugging
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -19,8 +22,12 @@ object Ports {
     /** Where Linux puts whatever does not ask for a certain port. */
     private val ALL = 30_000..60_999
 
-    private const val SHARE = 1_000
+    private const val SHARE = 500
     private const val ANSWERS_WITHIN = 200
+    private const val KNOCKS_AGAIN_AFTER = 300L
+
+    /** A few at a time, so the rest of the phone hardly notices. */
+    private val knockers = Dispatchers.IO.limitedParallelism(4)
 
     /**
      * @param patience it may take a while to come up, or have to be allowed by the user.
@@ -28,16 +35,22 @@ object Ports {
      * @throws Rejected when it is there but does not know this app.
      */
     suspend fun find(identity: Identity, patience: Long): Int? = withTimeoutOrNull(patience) {
-        var port = open().firstOrNull { isDebugging(it, identity) }
-        while (port == null) {
-            delay(500)
-            port = open().firstOrNull { isDebugging(it, identity) }
-        }
-        port
+        open().firstOrNull { isDebugging(it, identity) }
     }
 
-    private suspend fun open(): List<Int> = coroutineScope {
-        ALL.chunked(SHARE).map { ports -> async(Dispatchers.IO) { ports.filter(::isOpen) } }.awaitAll().flatten()
+    /** Every port at which something waits, over and over, because wireless debugging may still be on its way. */
+    private fun open(): Flow<Int> = channelFlow {
+        while (true) {
+            ALL.chunked(SHARE).map { ports ->
+                launch(knockers) {
+                    for (port in ports) {
+                        ensureActive()
+                        if (isOpen(port)) send(port)
+                    }
+                }
+            }.joinAll()
+            delay(KNOCKS_AGAIN_AFTER)
+        }
     }
 
     private fun isOpen(port: Int): Boolean = try {

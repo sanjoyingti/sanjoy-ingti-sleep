@@ -108,7 +108,7 @@ class Helper(private val context: Context) : Shell {
     }
 
     private fun waitFor(version: (String?) -> Boolean): Boolean {
-        repeat(40) { if (version(line()?.version())) return true else Thread.sleep(250) }
+        repeat(80) { if (version(line()?.version())) return true else Thread.sleep(250) }
         return false
     }
 
@@ -187,6 +187,11 @@ class Helper(private val context: Context) : Shell {
     private suspend fun startOver(known: Int?): Trouble? {
         var problem = ""
         var isPrepared = false
+        // The same for each try, so it does not matter if one of them only comes up after the next has begun.
+        prefs.edit(commit = true) {
+            putString(SECRET, ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) })
+            putInt(PORT, ServerSocket(0).use { it.localPort })
+        }
         try {
             // Settings that it needs may restart the phone's debugging, which then waits at another port.
             repeat(TRIES) { round ->
@@ -233,14 +238,8 @@ class Helper(private val context: Context) : Shell {
     }
 
     private fun launch(line: DebuggingLine) {
-        val secret = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        val port = ServerSocket(0).use { it.localPort }
-        prefs.edit(commit = true) {
-            putString(SECRET, secret)
-            putInt(PORT, port)
-        }
         val values = mapOf(
-            Keeper.PORT to port,
+            Keeper.PORT to prefs.getInt(PORT, 0),
             Keeper.APP to context.packageName,
             Keeper.VERSION to VERSION,
             "CLASSPATH" to context.applicationInfo.sourceDir,
@@ -248,7 +247,7 @@ class Helper(private val context: Context) : Shell {
         // The secret goes another way than the command, which others may see.
         val said = line.run(
             "read -r ${Keeper.SECRET}; export ${Keeper.SECRET}; $values${Keeper.startCommand(Keeper.NAME)}",
-            input = "$secret\n",
+            input = "${prefs.getString(SECRET, null)}\n",
         )
         if (!waitFor { it != null }) throw IOException("No answer from it. The phone says: ${said.trim().take(300)}")
         tellLast()

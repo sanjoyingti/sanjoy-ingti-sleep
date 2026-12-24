@@ -152,6 +152,7 @@ def reach(tag=None, text=None, timeout=30):
             return None
 
 
+@functools.lru_cache
 def screen():
     numbers = re.findall(r"(\d+)x(\d+)", sh("wm size"))
     return tuple(map(int, numbers[-1]))
@@ -1486,6 +1487,7 @@ def cut_restart():
 
 
 def restart_phone():
+    fresh_log()
     adb("reboot")
     time.sleep(10)
     adb("wait-for-device", timeout=400)
@@ -1807,6 +1809,10 @@ def sent(user):
 def talks_to_nobody():
     # What it says to its helper and to the phone's debugging stays inside the phone, which Android does not count.
     root("dumpsys netstats --poll")
+    for line in root("dumpsys netstats detail", timeout=90).splitlines():
+        if f"uid={uid('com.android.chrome')}" in line or f"uid={uid(PKG)}" in line:
+            print("  ", line[:260], flush=True)
+    print("  ", root("dumpsys connectivity trafficcontroller", timeout=90)[:3000], flush=True)
     chrome, own = sent(uid("com.android.chrome")), sent(uid(PKG))
     check("Android counts what apps send", chrome > 0, chrome)
     check("the app has never sent anything over the network", own == 0, own)

@@ -95,6 +95,7 @@ class DebuggingLine private constructor(private val socket: Socket, private val 
         private const val TLS_VERSION = 0x01000000
         private const val PATIENCE = 30_000
         private const val CONNECTS_WITHIN = 3_000
+        private const val ANSWERS_WITHIN = 2_000
 
         /**
          * @throws Rejected when the phone does not know this app, or not any more.
@@ -104,7 +105,8 @@ class DebuggingLine private constructor(private val socket: Socket, private val 
             val socket = Socket()
             try {
                 socket.connect(InetSocketAddress(THIS_PHONE, port), CONNECTS_WITHIN)
-                socket.soTimeout = CONNECTS_WITHIN
+                // Whatever else waits there may not say anything at all.
+                socket.soTimeout = ANSWERS_WITHIN
                 val output = socket.getOutputStream()
                 val input = DataInputStream(socket.getInputStream())
                 output.write(Message(CONNECT, VERSION, Message.MOST, "host::\u0000".toByteArray()).packed())
