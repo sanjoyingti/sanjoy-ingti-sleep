@@ -466,10 +466,15 @@ def prepare():
     only = os.environ.get("ONLY")
     if only and "set_up" not in only.split(",") or os.environ.get("PART") == "second":
         # A part that runs on its own finds the phone the way the parts before it would have left it.
-        for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
-            sh(f"pm grant {PKG} android.permission.{permission}")
-        sh(f"cmd role add-role-holder android.app.role.CALL_SCREENING {PKG}")
-        choose_shortcut()
+        allow_everything()
+
+
+def allow_everything():
+    """What the app has asked for by the time someone has used all of it."""
+    for permission in ("READ_PHONE_STATE", "READ_CONTACTS", "POST_NOTIFICATIONS"):
+        sh(f"pm grant {PKG} android.permission.{permission}")
+    sh(f"cmd role add-role-holder android.app.role.CALL_SCREENING {PKG}")
+    choose_shortcut()
 
 
 @section("First look")
@@ -1516,6 +1521,81 @@ def uninstalled():
     without_jio()
 
 
+def scroll_to(text, swipes=25):
+    """For the long lists of the phone's settings."""
+    w, h = screen()
+    for _ in range(swipes):
+        n = find(text=text)
+        if n:
+            return n
+        sh(f"input swipe {w // 2} {int(h * 0.75)} {w // 2} {int(h * 0.45)} 300")
+        pause(0.7)
+    raise AssertionError(f"not in the list: {text}")
+
+
+def press(n):
+    x, y = centre(n)
+    sh(f"input tap {x} {y}")
+    pause(2)
+
+
+@section("The app does not find its way, and the user shows it")
+def helped():
+    """The phone's settings are in another language than the phone, so nothing on them is called what the app expects."""
+    if uid(PKG):
+        adb("uninstall", PKG)
+    check("the app installs", "Success" in install(sys.argv[1]))
+    allow_everything()
+    with_jio()
+    with_jio_points()
+    sh("svc wifi enable; settings put global development_settings_enabled 1; settings put global adb_wifi_enabled 0; "
+       "cmd locale set-app-locales com.android.settings --user 0 --locales de-DE")
+    # Where the user is going to tap. The test has to know that before, because it can't read the screen while the app
+    # is at work.
+    sh("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless")
+    pause(4)
+    shot("80_other_words")
+    line = scroll_to("(?i)^(debugging über wlan|wlan-debugging|drahtloses debugging)$")
+    places = [centre(line)]
+    press(line)
+    switch = next(n for n in nodes() if n.get("checkable") == "true")
+    places.append(centre(switch))
+    press(switch)
+    if find("alwaysUse"):
+        tap("alwaysUse", scroll=False)
+        tap("button1", scroll=False)
+    pause(3)
+    places.append(centre(wait_for(text="(?i)kopplungscode")))
+    shot("80_other_words_wireless")
+    sh("settings put global adb_wifi_enabled 0; input keyevent HOME; am force-stop com.android.settings")
+
+    fresh_log()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    tap("way_calls")
+    to_top()
+    tap("switch_calls")
+    tap("explain_continue", scroll=False)
+    allow()
+    wait_until(lambda: in_front("com.android.settings"), 30)
+    pause(20)
+    shot("81_asks_for_help")
+    check("the app waits for the user", may_press() and says_so_on_top() and not keeper())
+    for x, y in places:
+        sh(f"input tap {x} {y}")
+        pause(4)
+        shot(f"82_help_{y}")
+    check("as soon as the code is there, the app goes on by itself", wait_until(keeper, 90), sh("ps -A | grep -i sanjoy"))
+    check("it comes back", until_back(60))
+    check("and the calls to Jio are cut", is_cut() and points()[1][1] == "ims.sleep-off", (screen_text(), points()))
+    to_top()
+    tap("switch_calls")
+    check("everything is as before", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
+    sh("cmd locale set-app-locales com.android.settings --user 0 --locales ''")
+    without_jio()
+
+
 def service_for_calls():
     return sh("cmd phone ims get-ims-service -s 0 -c")
 
@@ -1754,7 +1834,7 @@ def main():
     first = [first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
              set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission]
     second = [self_setup, keep_internet, helper_gone, cut_restart, update_helper, stronger, talks_to_nobody, shapes,
-              takeover, old_divert, uninstalled, update, pictures]
+              takeover, old_divert, uninstalled, helped, update, pictures]
     steps = {"first": first, "second": second}.get(os.environ.get("PART"), first + second)
     only = os.environ.get("ONLY")
     for step in [prepare, *steps, crashes]:
