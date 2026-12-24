@@ -36,7 +36,7 @@ object Keeper {
     /** What to do when the app is uninstalled comes after this word: commands, with a tab between their words. */
     const val LAST = "last"
 
-    /** Hands over to the program of a newer version of the app, whose file comes after this word. */
+    /** Hands over to the program of a newer version of the app. The number of that comes after this word. */
     const val RENEW = "renew"
     const val END = "end"
 
@@ -54,6 +54,9 @@ object Keeper {
     private const val PATIENCE = 5_000
     private const val TOOL_PATIENCE = 20L
     private const val LOOKS_EVERY = 60_000L
+
+    /** What the phone puts before the place of an app's file. */
+    private const val FILE = "package:"
 
     @Volatile
     private var last = emptyList<List<String>>()
@@ -125,7 +128,7 @@ object Keeper {
             }
             RENEW -> {
                 door.close()
-                renew(File(words[1]), words[2])
+                renew(version = words[1])
                 talk.send(ByteArray(0))
                 exitProcess(0)
             }
@@ -145,10 +148,12 @@ object Keeper {
     }
 
     fun isAllowed(words: List<String>): Boolean = ALLOWED.any { start ->
-        // The entries are below the address of the list.
-        words.size >= start.size && start.indices.all { if (start[it] == POINTS) isPoint(words[it]) else words[it] == start[it] }
+        words.size >= start.size && start.indices.all { if (start[it] == POINTS) isPoint(words[it]) else words[it] == start[it] } &&
+            // The tool would go by the last address it is given.
+            words.drop(start.size).none { it == "--uri" }
     }
 
+    /** The entries are below the address of the list. */
     private fun isPoint(address: String) = address == POINTS || address.startsWith("$POINTS/")
 
     private fun run(words: List<String>): String {
@@ -161,9 +166,11 @@ object Keeper {
         return tool.inputStream.bufferedReader().readText()
     }
 
-    private fun renew(file: File, version: String) {
+    /** Only the phone says where the app's file is, so nobody can have anything else started with these rights. */
+    private fun renew(version: String) {
+        val file = run(listOf("pm", "path", System.getenv(APP).orEmpty())).lines().firstOrNull { it.startsWith(FILE) } ?: return
         ProcessBuilder("sh", "-c", startCommand(NAME)).apply {
-            environment()["CLASSPATH"] = file.path
+            environment()["CLASSPATH"] = file.removePrefix(FILE).trim()
             environment()[VERSION] = version
         }.start().waitFor(5, TimeUnit.SECONDS)
     }

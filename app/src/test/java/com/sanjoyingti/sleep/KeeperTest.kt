@@ -78,6 +78,8 @@ class KeeperTest {
         listOf(
             listOf("sh", "-c", "id"),
             listOf("content"),
+            // The tool goes by the last address.
+            listOf("content", "update", "--uri", "content://telephony/carriers", "--uri", "content://settings/secure", "--bind", "a:s:b"),
             listOf("content", "query", "--uri", "content://sms"),
             listOf("content", "query", "--uri", "content://telephony/carriers2"),
             listOf("content", "query", "--uri", "content://telephony/siminfo"),

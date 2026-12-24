@@ -102,7 +102,7 @@ class Helper(private val context: Context) : Shell {
      * @return the version that runs after that.
      */
     private fun renew(): String? {
-        runCatching { line()?.ask(listOf(Keeper.RENEW, context.applicationInfo.sourceDir, VERSION)) }
+        runCatching { line()?.ask(listOf(Keeper.RENEW, VERSION)) }
         if (waitFor(VERSION::equals)) tellLast()
         return line()?.version()
     }

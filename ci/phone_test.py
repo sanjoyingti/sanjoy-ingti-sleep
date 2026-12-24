@@ -1465,6 +1465,7 @@ def helper_gone():
     check("the page for access points opens", in_front(SIM_PAGE))
     reset_points()
     check("the phone has its connection for calls again", wait_until(calls_can_come, 40))
+    after_reset = points()
     open_app()
     check("the app notices that by itself", wait_for(text="Everyone can reach you", timeout=30), screen_text())
     check("the reminder is gone", wait_until(lambda: "Jio" not in reminders(), 10), reminders())
@@ -1483,13 +1484,13 @@ def helper_gone():
     open_app()
     to_top()
     tap("switch_calls")
-    check("it says that the phone does not know the app any more", reach(text="doesn't know the app any more", timeout=60), screen_text())
+    check("it says that it has to set itself up again", reach("try_again", timeout=60) and "set itself up" in screen_text(), screen_text())
     shot("64_forgotten")
     tap("try_again")
     allow()
     check("then the app sets itself up again", until_back(120) and keeper(), sh("ps -A | grep -i sanjoy"))
-    check("and calls come in", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS,
-          (screen_text(), points()))
+    check("and calls come in", wait_for(text="Everyone can reach you", timeout=60) and points() == after_reset,
+          (screen_text(), points(), after_reset))
 
 
 @section("Not reachable, through a restart of the phone")

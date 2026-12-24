@@ -523,7 +523,7 @@ private fun CutHelp(step: CutStep, cut: CutUi, actions: HomeActions) {
     val trouble = when {
         waits -> NEEDS_WIFI
         cut.trouble != null -> cut.trouble.inWords(emptyMap(), comingBack = !step.cutting)
-        cut.helper == HelperState.NEW -> "The app has to set itself up once before it can do that."
+        cut.helper == HelperState.NEW -> "The app has to set itself up before it can do that."
         else -> null
     }
     val further = STRONGER.takeIf {
