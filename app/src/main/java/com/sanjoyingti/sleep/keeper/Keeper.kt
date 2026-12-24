@@ -43,6 +43,9 @@ object Keeper {
     const val SECRET = "SLEEP_SECRET"
     const val PORT = "SLEEP_PORT"
     const val APP = "SLEEP_APP"
+
+    /** The number that Android has given to the app. It gets another one when it is installed anew. */
+    const val USER = "SLEEP_USER"
     const val VERSION = "SLEEP_VERSION"
 
     /** How it shows up in the phone's list of processes. */
@@ -90,13 +93,24 @@ object Keeper {
     private fun leaveWithApp() {
         val app = System.getenv(APP) ?: return
         val file = File(System.getenv("CLASSPATH").orEmpty())
-        // An update takes the file away as well, but then the phone still knows the app.
-        fun isThere() = file.exists() || run(listOf("pm", "path", app)).isNotBlank()
+        // An update takes the file away as well, but then the phone still knows the app by the same number.
+        fun isThere() = file.exists() || knows(run(listOf("pm", "list", "packages", "-U", app)), app, System.getenv(USER).orEmpty())
         Thread {
             while (isThere() || isThere()) Thread.sleep(LOOKS_EVERY)
             last.forEach { runCatching { run(it) } }
             exitProcess(0)
         }.apply { isDaemon = true }.start()
+    }
+
+    /**
+     * @param list what the phone says about its apps, such as "package:com.example uid:10216".
+     * @return false when the app is gone, or another one with the same name is there.
+     */
+    fun knows(list: String, app: String, user: String): Boolean {
+        val line = list.lineSequence().map { it.trim() }.firstOrNull { it == "package:$app" || it.startsWith("package:$app ") }
+            ?: return false
+        val numbers = line.substringAfter("uid:", missingDelimiterValue = "").split(',')
+        return user in numbers || numbers.all { it.isEmpty() }
     }
 
     private fun serve(visitor: Socket, secret: ByteArray, door: ServerSocket) {

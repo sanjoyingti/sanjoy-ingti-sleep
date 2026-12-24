@@ -241,6 +241,7 @@ class Helper(private val context: Context) : Shell {
         val values = mapOf(
             Keeper.PORT to prefs.getInt(PORT, 0),
             Keeper.APP to context.packageName,
+            Keeper.USER to context.applicationInfo.uid,
             Keeper.VERSION to VERSION,
             "CLASSPATH" to context.applicationInfo.sourceDir,
         ).map { (name, value) -> "export $name='$value'; " }.joinToString("")

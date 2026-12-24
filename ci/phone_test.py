@@ -1567,27 +1567,9 @@ def helped():
     allow_everything()
     with_jio()
     with_jio_points()
+    old = keeper()  # Of the app that was there before. It leaves within a minute.
     sh("svc wifi enable; settings put global development_settings_enabled 1; settings put global adb_wifi_enabled 0; "
        "cmd locale set-app-locales com.android.settings --user 0 --locales de-DE")
-    # Where the user is going to tap. The test has to know that before, because it can't read the screen while the app
-    # is at work.
-    sh("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless")
-    pause(4)
-    shot("80_other_words")
-    line = scroll_to("(?i)^(debugging über wlan|wlan-debugging|drahtloses debugging)$")
-    places = [centre(line)]
-    press(line)
-    switch = next(n for n in nodes() if n.get("checkable") == "true")
-    places.append(centre(switch))
-    press(switch)
-    if find("alwaysUse"):
-        tap("alwaysUse", scroll=False)
-        tap("button1", scroll=False)
-    pause(3)
-    places.append(centre(wait_for(text="(?i)kopplungscode")))
-    shot("80_other_words_wireless")
-    sh("settings put global adb_wifi_enabled 0; input keyevent HOME; am force-stop com.android.settings")
-
     fresh_log()
     open_app()
     to_top()
@@ -1598,16 +1580,25 @@ def helped():
     tap("explain_continue", scroll=False)
     allow()
     wait_until(lambda: in_front("com.android.settings"), 30)
-    pause(20)
+    pause(30)
     shot("81_asks_for_help")
-    check("the app waits for the user", may_press() and says_so_on_top() and not keeper())
-    for x, y in places:
-        sh(f"input tap {x} {y}")
-        pause(4)
-        shot(f"82_help_{y}")
-    check("as soon as the code is there, the app goes on by itself", wait_until(lambda: keeper().isdigit(), 90),
-          sh("ps -A | grep -i sanjoy"))
+    check("the app waits for the user", may_press() and says_so_on_top() and keeper() in ("", old), (old, keeper()))
+    # Reading the screen here takes the permission to press away from the app for a moment, which no user does. It has
+    # to live with that.
+    line = find(text="(?i)^(debugging über wlan|wlan-debugging|drahtloses debugging)$")
+    check("what the user needs is in view", line, screen_text())
+    press(line)
+    shot("82_wireless")
+    press(next(n for n in nodes() if n.get("checkable") == "true"))
+    pause(6)  # Should the phone ask about the network, the app knows that question in any language.
+    shot("83_wireless_on")
+    press(find(text="(?i)kopplungscode"))
+    pause(6)
+    shot("84_goes_on")
+    check("as soon as the code is there, the app goes on by itself", wait_until(lambda: keeper() not in ("", old), 90),
+          (old, keeper()))
     check("it comes back", until_back(60))
+    check("the helper of the app from before has left", wait_until(lambda: old not in keeper().split(), 90), (old, keeper()))
     check("and the calls to Jio are cut", is_cut() and points()[1][1] == "ims.sleep-off", (screen_text(), points()))
     to_top()
     tap("switch_calls")

@@ -62,6 +62,18 @@ class KeeperTest {
     }
 
     @Test
+    fun `it notices when the app is gone, or was installed anew`() {
+        val app = "com.sanjoyingti.sleep"
+        fun knows(list: String) = Keeper.knows(list, app, "10216")
+        assertTrue(knows("package:$app uid:10216\n"))
+        assertTrue(knows("package:$app.debug uid:10300\npackage:$app uid:10216,1010216"))
+        assertTrue("a phone that does not tell the number", knows("package:$app"))
+        assertFalse(knows(""))
+        assertFalse(knows("package:$app.debug uid:10216"))
+        assertFalse("installed anew", knows("package:$app uid:10219"))
+    }
+
+    @Test
     fun `it runs nothing else`() {
         listOf(
             listOf("sh", "-c", "id"),
