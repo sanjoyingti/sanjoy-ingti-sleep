@@ -71,6 +71,8 @@ enum class CallsNow {
 /** How it stands with cutting only the calls to Jio. */
 data class CutUi(
     val helper: HelperState,
+    /** The helper only starts with that. */
+    val hasWifi: Boolean = true,
     /** What a call from another phone showed, or null before that. */
     val works: Boolean?,
     val stronger: Boolean,
@@ -108,7 +110,7 @@ data class HomeUi(
 
     /** "Not reachable" cuts only the calls to Jio. Otherwise the SIM goes off. */
     val keepsInternet: Boolean = false,
-    val cut: CutUi = CutUi(HelperState.MISSING, works = null, stronger = false, strongerFailed = false),
+    val cut: CutUi = CutUi(HelperState.NEW, works = null, stronger = false, strongerFailed = false),
 
     /** Name of the access point that was selected before that of version 1.2, if it is known. */
     val oldPoint: String,
@@ -129,10 +131,9 @@ interface HomeActions {
     fun setMode(mode: CallMode)
     fun setWay(keepsInternet: Boolean)
     fun setUp()
-    fun setUpHelper()
+    fun openWifi()
     fun cutChecked(works: Boolean)
     fun tryStronger()
-    fun tryCutAgain()
     fun pointsReset()
     fun copyReport()
     fun allowContacts()
@@ -392,7 +393,7 @@ private fun WayChoice(keepsInternet: Boolean, explains: Boolean, onChoose: (Bool
     ) {
         Way(
             "Keep Jio's internet on",
-            "Only the calls are cut. This is new and needs the free app Shizuku.".takeIf { explains },
+            "Only the calls are cut. This is new. The app sets itself up for it the first time.".takeIf { explains },
             keepsInternet,
             "way_calls",
         ) { onChoose(true) }
@@ -507,46 +508,40 @@ private const val STRONGER =
 /** What to do when the calls to Jio are not yet cut, or not yet back. */
 @Composable
 private fun CutHelp(step: CutStep, cut: CutUi, actions: HomeActions) {
-    val isThere = cut.helper == HelperState.READY
-    when {
-        step.cutting && !isThere -> {
-            Warning("Shizuku isn't running, so the app can't cut the calls to Jio now.")
-            Actions { MainButton("Start Shizuku", "set_up_helper", onClick = actions::setUpHelper) }
-        }
+    val waits = cut.helper == HelperState.STOPPED && !cut.hasWifi
+    val trouble = when {
+        waits -> NEEDS_WIFI
+        cut.trouble != null -> cut.trouble.inWords(emptyMap(), comingBack = !step.cutting)
+        cut.helper == HelperState.NEW -> "The app has to set itself up once before it can do that."
+        else -> null
+    }
+    val further = STRONGER.takeIf {
+        step.cutting && cut.canGoFurther && cut.trouble?.why in setOf(Why.NOT_CUT, Why.STILL_OPEN)
+    }
+    // It is about to go to work.
+    if (trouble == null) return
 
-        step.cutting && cut.trouble != null -> {
-            val further = if (cut.canGoFurther && cut.trouble.why != Why.NO_JIO) STRONGER else null
-            Warning(listOfNotNull(cut.trouble.inWords(emptyMap(), comingBack = false), further).joinToString(" "))
-            Actions {
-                MainButton("Try again", "try_cut_again", onClick = actions::tryCutAgain)
-                if (further != null) LinkButton("Try the stronger way", "try_stronger", actions::tryStronger)
-                LinkButton("Copy details", "copy_report", actions::copyReport)
-            }
+    val byHand = when {
+        step.cutting -> null
+        cut.stronger -> "Restarting the phone lets calls in as well."
+        else -> "You can also do it yourself: open the access points of Jio, tap the three dots at the top and then " +
+            "Reset to default."
+    }
+    Warning(listOfNotNull(trouble, further, byHand).joinToString(" "))
+    Actions {
+        if (waits) MainButton("Open Wi-Fi settings", "open_wifi", onClick = actions::openWifi)
+        else MainButton(if (cut.trouble == null) "Set it up" else "Try again", "try_again", onClick = actions::tryAgain)
+        if (further != null) LinkButton("Try the stronger way", "try_stronger", actions::tryStronger)
+        if (byHand != null && !cut.stronger) {
+            LinkButton("Open access points", "open_points", actions::openAccessPoints)
+            LinkButton("I've reset them", "points_reset", actions::pointsReset)
         }
-
-        step.cutting -> Unit
-
-        cut.stronger -> {
-            Warning("Calls to Jio come in again when Shizuku runs, or when you restart the phone.")
-            Actions { MainButton("Start Shizuku", "set_up_helper", onClick = actions::setUpHelper) }
-        }
-
-        else -> {
-            val reason = if (isThere) cut.trouble?.inWords(emptyMap(), comingBack = true) else "Shizuku isn't running."
-            Warning(
-                "${reason.orEmpty()} You can let calls in without it, also without Wi-Fi: open the access points of " +
-                    "Jio, tap the three dots at the top and then Reset to default.",
-            )
-            Actions {
-                MainButton("Open access points", "open_points", onClick = actions::openAccessPoints)
-                LinkButton("I've reset them", "points_reset", actions::pointsReset)
-                if (isThere) LinkButton("Try again", "try_cut_again", actions::tryCutAgain)
-                else LinkButton("Start Shizuku", "set_up_helper", actions::setUpHelper)
-                if (isThere) LinkButton("Copy details", "copy_report", actions::copyReport)
-            }
-        }
+        if (cut.trouble != null) LinkButton("Copy details", "copy_report", actions::copyReport)
     }
 }
+
+private const val NEEDS_WIFI =
+    "The app has to get ready again, as after every restart of the phone. Connect to Wi-Fi, and it goes on by itself."
 
 private const val AT_WORK = "The app is working on the phone's settings pages. Please don't touch the screen."
 
@@ -719,6 +714,16 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
         Why.STUCK -> "The app got stuck on the phone's page for access points."
         Why.REFUSED -> "The phone did not accept the access point. It says: $at"
         Why.NOT_CUT -> "Android did not go along with it. It says: $at"
+        Why.NO_WIFI -> NEEDS_WIFI
+        Why.NO_WAY -> "The app did not find its way through the phone's developer options."
+        Why.GREYED_OUT ->
+            "The phone doesn't let anyone switch on wireless debugging. In the phone's settings, under Security and " +
+                "privacy, switch off Auto Blocker. Then try again."
+        Why.NOT_PAIRED -> "The phone did not accept the app's answer to its code."
+        Why.NO_DEBUGGING ->
+            "The phone's wireless debugging did not start. If the phone asks whether to allow it on this network, tap Allow."
+        Why.FORGOTTEN -> "The phone doesn't know the app any more, so the app has to set itself up again."
+        Why.NO_HELPER -> "The part of the app that cuts the calls did not start. The phone says: $at"
         Why.STILL_OPEN -> "The gentle way does nothing on this phone: its connection for calls stays up."
         Why.MISTAKE -> "Something in the app itself went wrong."
     }

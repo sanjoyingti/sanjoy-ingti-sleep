@@ -2,11 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!--
-        This app does not ask for internet access. It could not send anything anywhere even if it
-        wanted to.
-    -->
-
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
@@ -26,8 +21,20 @@
     <!-- "Not reachable" and "Switched off": see which SIMs are on -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
-    <!-- "Not reachable" with Jio's internet: see whether Jio's connection for calls is gone -->
+    <!-- "Not reachable" with Jio's internet: see whether Jio's connection for calls is gone, and whether there is Wi-Fi -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!--
+        The same: talk to the phone's own wireless debugging and to the app's helper. Android wants this permission
+        for every connection, even for one that stays inside the phone. The app has no other connections: the only
+        address in its code is 127.0.0.1, which is the phone itself.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- The same: switch wireless debugging on for a moment. No app gets this by itself. The phone's debugging grants it. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".SleepApp"
@@ -102,13 +109,9 @@
             android:name=".NotificationActions"
             android:exported="false" />
 
-        <!-- Shizuku introduces itself here. Only the system and its tools may call it. -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <service
+            android:name=".HelperJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

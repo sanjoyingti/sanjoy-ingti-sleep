@@ -44,6 +44,27 @@ enum class Why {
     /** Android did not change the access points for calls, or did not give up its service for calls. */
     NOT_CUT,
 
+    /** The phone is not on Wi-Fi, and wireless debugging only works with that. */
+    NO_WIFI,
+
+    /** The app did not find its way to wireless debugging and its code. */
+    NO_WAY,
+
+    /** Wireless debugging did not start. */
+    NO_DEBUGGING,
+
+    /** Wireless debugging is greyed out, which Samsung's Auto Blocker does. */
+    GREYED_OUT,
+
+    /** The phone did not take the app's answer to its code. */
+    NOT_PAIRED,
+
+    /** Wireless debugging has forgotten the app. */
+    FORGOTTEN,
+
+    /** The app's helper did not start, or did not stay. */
+    NO_HELPER,
+
     /** The access point for calls is closed, but the phone kept its connection for calls. */
     STILL_OPEN,
 

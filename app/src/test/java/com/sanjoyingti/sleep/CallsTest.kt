@@ -137,6 +137,10 @@ class PlanTest {
             assertTrue("$errand twice, $pressed", errand != last)
             last = errand
             when (errand) {
+                Errand.SET_UP -> {
+                    pressed += "set up"
+                    state = state.copy(settingUp = false)
+                }
                 Errand.RESTORE_ACCESS_POINT -> {
                     assertTrue("the Jio SIM is off", 0 in on)
                     pressed += "point"

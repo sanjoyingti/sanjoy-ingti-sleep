@@ -20,5 +20,6 @@ class StartupReceiver : BroadcastReceiver() {
 
         CutoffService.resume(context)
         Status.refreshCalls(context)
+        HelperJob.schedule(context)
     }
 }

@@ -1,122 +1,274 @@
 package com.sanjoyingti.sleep.calls
 
+import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.ParcelFileDescriptor
-import android.os.RemoteException
-import com.sanjoyingti.sleep.apps.CutRules
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.edit
+import com.sanjoyingti.sleep.BuildConfig
+import com.sanjoyingti.sleep.debugging.DebuggingLine
+import com.sanjoyingti.sleep.debugging.Identity
+import com.sanjoyingti.sleep.debugging.Pairing
+import com.sanjoyingti.sleep.debugging.Ports
+import com.sanjoyingti.sleep.debugging.Rejected
+import com.sanjoyingti.sleep.keeper.Keeper
+import com.sanjoyingti.sleep.keeper.KeeperLine
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import moe.shizuku.server.IRemoteProcess
-import moe.shizuku.server.IShizukuService
-import rikka.shizuku.Shizuku
-import java.util.concurrent.TimeUnit
+import java.io.File
+import java.io.IOException
+import java.net.ServerSocket
+import java.security.SecureRandom
 
-/** How far Shizuku is on this phone. */
+/** How far the app is with its own helper. */
 enum class HelperState {
-    MISSING,
+    /** The phone's wireless debugging has to get to know this app first. [DebugPresser] sees to that. */
+    NEW,
 
-    /** Installed, but a version that breaks on this Android. */
-    OLD,
-
-    /** Installed, but not started since the phone was. */
+    /** The app can start it by itself, as soon as there is Wi-Fi. */
     STOPPED,
-
-    /** Running, but this app is not allowed to use it. */
-    NOT_ALLOWED,
+    STARTING,
     READY,
 }
 
 /**
- * Shizuku, a free app that the user starts through Android's wireless debugging. It runs the phone's own
- * tools for apps that the user has allowed there, with the rights a computer has on the debugging cable.
+ * Runs the phone's own tools for the app, with the rights that a computer has on the debugging cable.
+ *
+ * The phone's wireless debugging starts a [Keeper] for that. The keeper stays when wireless debugging is
+ * switched off again and Wi-Fi is gone, until the phone restarts or USB debugging is switched off.
  */
 class Helper(private val context: Context) : Shell {
 
-    private val _state = MutableStateFlow(HelperState.MISSING)
+    private val prefs = context.getSharedPreferences("helper", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val starting = Mutex()
+    private val identity by lazy { Identity.from(File(context.filesDir, "debugging.key")) }
+    val wifi = Wifi(context)
+
+    /** Wireless debugging has taken this app in. It may forget it again. */
+    private var isKnown: Boolean
+        get() = prefs.getBoolean(KNOWN, false)
+        set(value) = prefs.edit { putBoolean(KNOWN, value) }
+
+    /** The app may switch wireless debugging on by itself, so nobody has to press anything. */
+    private val mayStart: Boolean
+        get() = isKnown && context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private val _state = MutableStateFlow(if (mayStart) HelperState.STOPPED else HelperState.NEW)
     val state: StateFlow<HelperState> = _state
 
-    /** The user has said no in Shizuku. It then only asks again after the app was allowed on its own page. */
-    var isRefused = false
-        private set
+    val hasDeveloperOptions: Boolean
+        get() = Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
 
     init {
-        Shizuku.addBinderReceivedListenerSticky { look() }
-        Shizuku.addBinderDeadListener { look() }
-        Shizuku.addRequestPermissionResultListener { _, _ -> look() }
         look()
     }
 
+    /** Someone may have stopped it. */
     fun look() {
-        val runs = Shizuku.pingBinder()
-        val allowed = runs && runCatching { Shizuku.checkSelfPermission() }.getOrNull() == PackageManager.PERMISSION_GRANTED
-        isRefused = runs && !allowed && runCatching { Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false)
+        scope.launch { if (!starting.isLocked) lookNow() }
+    }
+
+    suspend fun isThere(): Boolean = withContext(Dispatchers.IO) { lookNow() }
+
+    /** @return whether it runs. */
+    private fun lookNow(): Boolean {
+        val version = line()?.version()
+        if (version != null && version != VERSION) renew()
         _state.value = when {
-            allowed -> HelperState.READY
-            runs -> HelperState.NOT_ALLOWED
-            else -> whenNotRunning()
+            version != null -> HelperState.READY
+            mayStart -> HelperState.STOPPED
+            else -> HelperState.NEW
+        }
+        return version != null
+    }
+
+    private fun line(): KeeperLine? = prefs.getString(SECRET, null)?.let { KeeperLine(prefs.getInt(PORT, 0), it) }
+
+    /** The app was updated, so the program of the old version makes room for that of the new one. */
+    private fun renew() {
+        runCatching { line()?.ask(listOf(Keeper.RENEW, context.applicationInfo.sourceDir, VERSION)) }
+        waitFor(VERSION::equals)
+    }
+
+    private fun waitFor(version: (String?) -> Boolean): Boolean {
+        repeat(40) { if (version(line()?.version())) return true else Thread.sleep(250) }
+        return false
+    }
+
+    override suspend fun run(command: List<String>): String = withContext(Dispatchers.IO) {
+        try {
+            line()?.ask(command) ?: throw Refused("The helper was never started")
+        } catch (problem: IOException) {
+            throw Refused("The helper does not answer: ${problem.message}")
         }
     }
 
-    private fun whenNotRunning(): HelperState {
-        val version = try {
-            context.packageManager.getPackageInfo(PACKAGE, 0).longVersionCode
-        } catch (_: PackageManager.NameNotFoundException) {
-            return HelperState.MISSING
+    /** Answers the code that the phone shows. */
+    suspend fun pair(port: Int, code: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            Pairing(identity).pair(port, code)
+            isKnown = true
+            true
+        } catch (problem: Exception) {
+            Log.w(TAG, "The phone did not take the answer to its code", problem)
+            false
         }
-        // Earlier ones end by themselves on Android 17, and fail in other ways on Android 16.
-        return if (version < GOOD_FROM && Build.VERSION.SDK_INT >= 36) HelperState.OLD else HelperState.STOPPED
-    }
-
-    /** Shizuku puts the question to the user. */
-    fun ask() {
-        runCatching { Shizuku.requestPermission(0) }
     }
 
     /**
-     * Shizuku starts the tool itself. It could also run a part of this app with its rights, but that fails on
-     * Android 17.
+     * Has wireless debugging start the keeper.
+     *
+     * @param port where wireless debugging waits, if that is known already.
+     * @return null once it runs.
      */
-    override suspend fun run(command: List<String>): String = withContext(Dispatchers.IO) {
-        val binder = Shizuku.getBinder() ?: throw Refused("Shizuku has stopped")
-        try {
-            val process = IShizukuService.Stub.asInterface(binder).newProcess(command.toTypedArray(), null, null)
-            printed(process)
-        } catch (mistake: RemoteException) {
-            throw Refused("Shizuku has stopped: ${mistake.message}")
-        } catch (mistake: SecurityException) {
-            throw Refused("Shizuku does not allow it: ${mistake.message}")
-        } catch (mistake: IllegalStateException) {
-            throw Refused("Shizuku could not run it: ${mistake.message}")
+    suspend fun start(port: Int? = null): Trouble? = starting.withLock {
+        withContext(Dispatchers.IO) {
+            if (lookNow()) return@withContext null
+            if (!isKnown) return@withContext Trouble(null, Why.FORGOTTEN, "")
+            if (!wifi.isOn) return@withContext Trouble(null, Why.NO_WIFI, "")
+            _state.value = HelperState.STARTING
+            var trouble: Trouble? = null
+            try {
+                trouble = startOver(port)
+            } finally {
+                if (withContext(NonCancellable) { lookNow() }) trouble = null
+            }
+            if (trouble == null) prefs.edit { putStringSet(PLACES, places + listOfNotNull(wifi.mark)) }
+            trouble
         }
     }
 
-    private suspend fun printed(process: IRemoteProcess): String = coroutineScope {
-        // At the same time, because a tool waits when nobody reads what it says.
-        val said = async { process.inputStream.text() }
-        val complained = async { process.errorStream.text() }
-        if (!process.waitForTimeout(PATIENCE, TimeUnit.MILLISECONDS.name)) process.destroy()
-        said.await() + complained.await()
+    /** Where it was started before, so the phone won't ask whether to allow wireless debugging there. */
+    private val places: Set<String> get() = prefs.getStringSet(PLACES, null).orEmpty()
+
+    /**
+     * The same without bothering the user, and only as long as they have not switched the developer options off.
+     *
+     * @return whether it makes sense to try that again later.
+     */
+    suspend fun startQuietly(): Boolean {
+        if (state.value == HelperState.STOPPED && hasDeveloperOptions && wifi.mark in places) start()
+        return state.value == HelperState.STOPPED && hasDeveloperOptions
     }
 
-    private fun ParcelFileDescriptor.text(): String =
-        ParcelFileDescriptor.AutoCloseInputStream(this).bufferedReader().use { it.readText() }
+    private suspend fun startOver(known: Int?): Trouble? {
+        var problem = ""
+        var isPrepared = false
+        try {
+            // Settings that it needs may restart the phone's debugging, which then waits at another port.
+            repeat(TRIES) { round ->
+                try {
+                    switchWirelessDebugging(on = true)
+                    val port = known.takeIf { round == 0 } ?: Ports.find(identity, PATIENCE)
+                        ?: return Trouble(null, Why.NO_DEBUGGING, "", problem)
+                    if (!isPrepared) DebuggingLine.open(port, identity).use(::prepare)
+                    isPrepared = true
+                    DebuggingLine.open(port, identity).use(::launch)
+                    // It has to stay when that is gone.
+                    switchWirelessDebugging(on = false)
+                    delay(STAYS_FOR)
+                    if (line()?.version() != null) return null
+                    problem = "It did not stay"
+                } catch (rejected: Rejected) {
+                    // The phone takes a moment to write down whom it has just got to know.
+                    problem = rejected.message.orEmpty()
+                    if (round < TRIES - 1) return@repeat delay(KNOWS_WITHIN)
+                    isKnown = false
+                    return Trouble(null, Why.FORGOTTEN, "", problem)
+                } catch (broken: IOException) {
+                    Log.w(TAG, "It did not start", broken)
+                    problem = broken.message.orEmpty()
+                }
+            }
+        } finally {
+            switchWirelessDebugging(on = false)
+        }
+        return Trouble(null, Why.NO_HELPER, "", problem)
+    }
 
-    companion object {
-        const val PACKAGE = CutRules.SHIZUKU
+    /** What the user would otherwise have to switch on by hand. */
+    private fun prepare(line: DebuggingLine) {
+        // From now on the app can switch wireless debugging on by itself.
+        line.run("pm grant ${context.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}")
+        // Without this, debugging would end together with Wi-Fi, and the keeper with it.
+        line.run("settings put global ${Settings.Global.ADB_ENABLED} 1")
+        // Otherwise the phone forgets the app after a week.
+        line.run("settings put global $FORGETS_AFTER 0")
+        // Samsung starts debugging anew when USB changes to file transfer, which it does each time the phone is unlocked.
+        if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) line.run("svc usb setScreenUnlockedFunctions")
+    }
 
-        /** The version code of 13.6.0. */
-        private const val GOOD_FROM = 1086L
+    private fun launch(line: DebuggingLine) {
+        val secret = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
+        val port = ServerSocket(0).use { it.localPort }
+        prefs.edit(commit = true) {
+            putString(SECRET, secret)
+            putInt(PORT, port)
+        }
+        val values = mapOf(
+            Keeper.PORT to port,
+            Keeper.APP to context.packageName,
+            Keeper.VERSION to VERSION,
+            "CLASSPATH" to context.applicationInfo.sourceDir,
+        ).map { (name, value) -> "export $name='$value'; " }.joinToString("")
+        // The secret goes another way than the command, which others may see.
+        val said = line.run(
+            "read -r ${Keeper.SECRET}; export ${Keeper.SECRET}; $values${Keeper.startCommand(Keeper.NAME)}",
+            input = "$secret\n",
+        )
+        if (!waitFor { it != null }) throw IOException("No answer from it. The phone says: ${said.trim().take(300)}")
+    }
 
-        /** Straight from Shizuku's own releases, so the download starts at once. */
-        const val DOWNLOAD =
-            "https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk"
+    /** It is only on while it is needed. */
+    private fun switchWirelessDebugging(on: Boolean) {
+        if (!mayStart) return
+        fun set(name: String, value: Int) = Settings.Global.putInt(context.contentResolver, name, value)
+        try {
+            if (on) {
+                set(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+                set(Settings.Global.ADB_ENABLED, 1)
+            }
+            set(WIRELESS_DEBUGGING, if (on) 1 else 0)
+        } catch (refused: SecurityException) {
+            Log.w(TAG, "The phone does not let the app switch wireless debugging", refused)
+        }
+    }
 
-        private const val PATIENCE = 20_000L
+    fun report(): String = "helper ${state.value}, known $isKnown, may start $mayStart, Wi-Fi ${wifi.isOn}, " +
+        "developer options $hasDeveloperOptions"
+
+    private companion object {
+        const val TAG = "Helper"
+        const val VERSION = "${BuildConfig.VERSION_CODE}"
+
+        // What is kept.
+        const val KNOWN = "known"
+        const val SECRET = "secret"
+        const val PORT = "port"
+        const val PLACES = "places"
+
+        const val TRIES = 3
+        const val STAYS_FOR = 2_500L
+        const val KNOWS_WITHIN = 2_000L
+
+        /** Long enough for the user to allow a Wi-Fi network that the phone does not trust yet. */
+        const val PATIENCE = 45_000L
+
+        // Android's names for these are not open to apps.
+        const val WIRELESS_DEBUGGING = "adb_wifi_enabled"
+        const val FORGETS_AFTER = "adb_allowed_connection_time"
     }
 }

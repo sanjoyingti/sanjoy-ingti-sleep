@@ -52,8 +52,12 @@ class SimSwitchService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    /** Everything on the phone's settings pages now, the topmost window first. Empty while none is on the screen. */
-    fun pieces(): List<Piece> {
+    /**
+     * Everything on the phone's settings pages now, the topmost window first. Empty while none is on the screen.
+     *
+     * @param withQuestions also what the phone itself asks, apart from these pages.
+     */
+    fun pieces(withQuestions: Boolean = false): List<Piece> {
         // Android hands out what it remembers of a page, and misses changes: a switch could look greyed
         // out long after it is not. So every look starts afresh.
         val forgets = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -72,10 +76,14 @@ class SimSwitchService : AccessibilityService() {
         runCatching { windows }.getOrNull().orEmpty()
             .sortedByDescending { it.layer }
             .mapNotNull { it.root }
-            .filter { it.packageName?.toString() in PAGES }
+            .filter { it.packageName?.toString() in PAGES || withQuestions && it.isQuestion() }
             .forEachIndexed { window, root -> collect(root, window, row = -1) }
         return pieces
     }
+
+    /** Not the status bar and whatever else belongs to the same part of the phone. */
+    private fun AccessibilityNodeInfo.isQuestion() = packageName?.toString() == QUESTIONS &&
+        findAccessibilityNodeInfosByViewId(SimPage.YES_BUTTON).orEmpty().isNotEmpty()
 
     /** The apps on the screen, for when none of the pages is. */
     fun whatElse(): String = runCatching { windows }.getOrNull().orEmpty()
@@ -158,6 +166,9 @@ class SimSwitchService : AccessibilityService() {
     companion object {
         /** The apps those pages belong to: Samsung's call settings, and Android's own settings. */
         val PAGES = setOf("com.samsung.android.app.telephonyui", "com.android.settings")
+
+        /** The part of the phone that asks whether to use wireless debugging on a Wi-Fi network. */
+        private const val QUESTIONS = "com.android.systemui"
 
         private const val MOST_PIECES = 800
 

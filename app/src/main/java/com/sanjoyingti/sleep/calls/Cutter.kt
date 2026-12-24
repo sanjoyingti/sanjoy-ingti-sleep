@@ -23,8 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Cuts only the calls to Jio and brings them back, with the help of Shizuku. It opens no pages and presses
- * nothing, so it goes to work by itself whenever the phone is not as the user wants it and Shizuku is there.
+ * Cuts only the calls to Jio and brings them back, with the app's [Helper]. It opens no pages and presses
+ * nothing, so it goes to work by itself whenever the phone is not as the user wants it.
  */
 class Cutter(private val context: Context, val helper: Helper, val line: CallLine) {
 
@@ -46,6 +46,10 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     private var gaveUpOn: Pair<Boolean, Boolean>? = null
     private val tries = MutableStateFlow(0)
 
+    /** The user has just asked for something, so the helper may switch the developer options on again for it. */
+    @Volatile
+    private var isAsked = false
+
     private val _isSlow = MutableStateFlow(false)
 
     /** Calls are allowed again, but the phone has not got its connection for them back yet. */
@@ -56,10 +60,8 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         scope.launch {
             var wasCut = isCutNow()
             // What changes while it is at work is looked at afterwards, all at once.
-            combine(context.store.state, helper.state, line.open, tries) { _, _, _, _ -> }.conflate().collect {
-                val isReady = helper.state.value == HelperState.READY
-                if (isReady) context.store.update { copy(hadHelper = true) }
-                if (isReady && isDue(context.store.now)) work() else noticeReset()
+            combine(context.store.state, helper.state, helper.wifi.watch(), line.open, tries) { _, _, _, _, _ -> }.conflate().collect {
+                if (isDue(context.store.now) && canWork()) work() else noticeReset()
                 if (isLineOpen()) _isSlow.value = false
                 // The phone may also bring its connection for calls back by itself.
                 if (isCutNow() != wasCut) {
@@ -104,12 +106,19 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     /** The user has changed their mind meanwhile. */
     private fun isOutdated(wanted: Pair<Boolean, Boolean>) = wish(context.store.now) != wanted
 
-    private fun isDue(state: State) = isNeeded(state) && gaveUpOn != wish(state) &&
+    private fun isDue(state: State) = isNeeded(state) && !state.settingUp && gaveUpOn != wish(state) &&
         // The SIM itself has to come on first.
         !(state.wantsCallsCut && Plan.next(state, sims.slotsOn().orEmpty()) != null)
 
+    private fun canWork(): Boolean = when (helper.state.value) {
+        HelperState.READY -> true
+        HelperState.STOPPED -> helper.wifi.isOn && (isAsked || helper.hasDeveloperOptions)
+        else -> false
+    }
+
     fun tryAgain() {
         gaveUpOn = null
+        isAsked = true
         // When it is at work, it looks right after that at what is wanted by then.
         _status.update { if (it is Status.Stuck) Status.Idle else it }
         tries.update { it + 1 }
@@ -120,22 +129,27 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         _isSlow.value = false
         _status.value = Status.Working(wanted.first)
         Reminders.refreshCalls(context)
-        val trouble = try {
-            bringTo(wanted)
-        } catch (refused: Refused) {
-            Trouble(sims.jio()?.simSlotIndex, Why.NOT_CUT, "", refused.message.orEmpty())
-        } catch (mistake: RuntimeException) {
-            Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
-        }
+        var trouble = attempt(wanted)
+        // The helper may have gone meanwhile, for example because USB debugging was switched off.
+        if (trouble?.why == Why.NOT_CUT && !isOutdated(wanted) && !helper.isThere()) trouble = attempt(wanted)
         if (trouble != null) Log.w(TAG, "${trouble.why} ${trouble.at} for slot ${trouble.slot}")
-        helper.look()
-        // Without Shizuku there is nothing to try. It goes on by itself when that is back.
-        val isOver = trouble == null || isOutdated(wanted) || helper.state.value != HelperState.READY
+        // Without Wi-Fi there is nothing to try. It goes on by itself when that is back.
+        val waits = trouble?.why == Why.NO_WIFI
+        if (!waits) isAsked = false
+        val isOver = trouble == null || isOutdated(wanted) || waits
         gaveUpOn = if (isOver) null else wanted
         _status.value = if (isOver) Status.Idle else Status.Stuck(trouble!!)
         Reminders.refreshCalls(context)
         // It may have to go on with what the user wants by now.
         tries.update { it + 1 }
+    }
+
+    private suspend fun attempt(wanted: Pair<Boolean, Boolean>): Trouble? = try {
+        helper.start() ?: bringTo(wanted)
+    } catch (refused: Refused) {
+        Trouble(sims.jio()?.simSlotIndex, Why.NOT_CUT, "", refused.message.orEmpty())
+    } catch (mistake: RuntimeException) {
+        Trouble(null, Why.MISTAKE, mistake.stackTraceToString().take(3_000))
     }
 
     private suspend fun bringTo(wanted: Pair<Boolean, Boolean>): Trouble? {
@@ -217,7 +231,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     suspend fun report(): String {
         val jio = sims.jio()
         val state = context.store.now
-        return "Shizuku ${helper.state.value}, connections for calls ${line.open.value}, Jio ${jio?.subscriptionId} " +
+        return "${helper.report()}\nconnections for calls ${line.open.value}, Jio ${jio?.subscriptionId} " +
             "in slot ${jio?.simSlotIndex}\nclosed ${state.closed}, unbound ${state.unbound}, " +
             "stronger ${state.stronger}, works ${state.cutWorks}\n" +
             cut.report(jio?.subscriptionId, jio?.simSlotIndex, jio?.subscriptionId?.let(::network).orEmpty())

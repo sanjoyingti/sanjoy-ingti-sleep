@@ -4,7 +4,13 @@ import com.sanjoyingti.sleep.QuietPoint
 import com.sanjoyingti.sleep.State
 
 /** One thing to do on the phone's own settings pages. */
-enum class Errand { RESTORE_ACCESS_POINT, SIMS_OFF, SIMS_ON }
+enum class Errand {
+    /** Has the phone's wireless debugging start the app's helper. */
+    SET_UP,
+    RESTORE_ACCESS_POINT,
+    SIMS_OFF,
+    SIMS_ON,
+}
 
 /** Works out what comes next from how things stand, so it can take over at any point, even after a restart. */
 object Plan {
@@ -76,6 +82,7 @@ object Plan {
     fun next(state: State, simsOn: Set<Int>): Errand? {
         val hasPoint = hasPoint(state)
         return when {
+            state.settingUp -> Errand.SET_UP
             hasPoint && state.simsOff.isEmpty() -> Errand.RESTORE_ACCESS_POINT
             // A SIM goes by its old access point again only after it has connected anew.
             !hasPoint && (hasToReconnect(state) || wantedOff(state, simsOn).isNotEmpty()) -> Errand.SIMS_OFF

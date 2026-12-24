@@ -51,11 +51,6 @@ class CutRulesTest {
     }
 
     @Test
-    fun `Shizuku can still reach the phone's debugging`() {
-        assertFalse(CutRules.SHIZUKU in CutRules.toCut(phone + user(CutRules.SHIZUKU, 10_303), browsers, self))
-    }
-
-    @Test
     fun `the phone itself is left alone`() {
         val cut = CutRules.toCut(phone, browsers, self)
         val untouched = listOf(

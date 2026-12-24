@@ -42,7 +42,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -55,7 +54,6 @@ import com.sanjoyingti.sleep.calls.Autopilot
 import com.sanjoyingti.sleep.calls.Carriers
 import com.sanjoyingti.sleep.calls.CutStep
 import com.sanjoyingti.sleep.calls.Cutter
-import com.sanjoyingti.sleep.calls.Helper
 import com.sanjoyingti.sleep.calls.HelperState
 import com.sanjoyingti.sleep.calls.Line
 import com.sanjoyingti.sleep.calls.LineMonitor
@@ -68,9 +66,6 @@ import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.AppsScreen
 import com.sanjoyingti.sleep.ui.CallsNow
 import com.sanjoyingti.sleep.ui.CutUi
-import com.sanjoyingti.sleep.ui.HelperActions
-import com.sanjoyingti.sleep.ui.HelperScreen
-import com.sanjoyingti.sleep.ui.HelperUi
 import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
@@ -82,10 +77,11 @@ import com.sanjoyingti.sleep.ui.inWords
 import com.sanjoyingti.sleep.ui.quietness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { HOME, APPS, SETUP, HELPER }
+private enum class Screen { HOME, APPS, SETUP }
 
 /** Shown before Android asks something, or before something is cut that the user may need. */
 private enum class Explain { VPN, BUSY, CUT, STRONGER }
@@ -97,7 +93,7 @@ private data class Goal(val mode: CallMode, val keepsInternet: Boolean) {
 
 private class Installed(val apps: List<InstalledApp>, val defaultAllowed: Set<String>)
 
-class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
+class MainActivity : ComponentActivity(), HomeActions, Pages {
 
     private val lineMonitor by lazy { LineMonitor(this) }
     private val catalog by lazy { AppCatalog(this) }
@@ -109,11 +105,9 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     /** Accessibility is switched on for this app, so it can press things now. It switches that off when it is done. */
     private var canPress by mutableStateOf(false)
     private var hasShortcut by mutableStateOf(false)
+    private var hasWifi by mutableStateOf(false)
     private var beenToAccessibility by mutableStateOf(false)
-    private var beenToHelper by mutableStateOf(false)
     private var hasSecondProfile by mutableStateOf(false)
-    private var hasDeveloperOptions by mutableStateOf(false)
-    private var hasUsbDebugging by mutableStateOf(false)
     private var problem by mutableStateOf<String?>(null)
 
     private var screen by mutableStateOf(Screen.HOME)
@@ -181,7 +175,6 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
                 ?.let { mode -> Goal(mode, it.getBoolean("afterSetupKeepsInternet")) }
             startsBusy = it.getBoolean("startsBusy")
             beenToAccessibility = it.getBoolean("beenToAccessibility")
-            beenToHelper = it.getBoolean("beenToHelper")
             // What the app was once opened for has been done long ago.
             intent = Intent(this, MainActivity::class.java)
         }
@@ -199,7 +192,13 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
 
         lifecycleScope.launch { SimSwitchService.connected.collect(::goOnWith) }
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) { cutter.helper.state.collect { continueAfterSetup() } }
+            // Wi-Fi and the helper may be what the page for permissions is still waiting for.
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                combine(cutter.helper.state, cutter.helper.wifi.watch()) { _, wifi -> wifi }.collect {
+                    hasWifi = it
+                    continueAfterSetup()
+                }
+            }
         }
 
         setContent { Content() }
@@ -212,7 +211,6 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         outState.putBoolean("afterSetupKeepsInternet", afterSetup?.keepsInternet == true)
         outState.putBoolean("startsBusy", startsBusy)
         outState.putBoolean("beenToAccessibility", beenToAccessibility)
-        outState.putBoolean("beenToHelper", beenToHelper)
     }
 
     override fun onStart() {
@@ -265,9 +263,8 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         canPress = SimSwitchService.isAllowed(this)
         hasShortcut = SimSwitchService.hasShortcut(this)
         hasSecondProfile = getSystemService(UserManager::class.java).userProfiles.size > 1
+        hasWifi = cutter.helper.wifi.isOn
         cutter.helper.look()
-        hasDeveloperOptions = Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
-        hasUsbDebugging = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -302,10 +299,11 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
             lacksInternet = lacksInternet,
             cut = CutUi(
                 helper = helper,
+                hasWifi = hasWifi,
                 works = state.cutWorks,
                 stronger = state.stronger,
                 strongerFailed = state.strongerFailed,
-                trouble = (cutting as? Cutter.Status.Stuck)?.trouble,
+                trouble = (cutting as? Cutter.Status.Stuck)?.trouble ?: (work as? Autopilot.Status.Stuck)?.trouble,
                 isSlow = isSlow,
             ),
         )
@@ -329,28 +327,18 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
                     Screen.SETUP -> SetupScreen(
                         mode = afterSetup?.mode ?: state.callMode.takeIf { state.callsStopped },
                         seesPhone = seesPhone,
+                        setsUpHelper = setsUpHelper(afterSetup),
+                        hasWifi = hasWifi,
                         canPress = canPress,
                         hasShortcut = hasShortcut,
                         cameBackWithout = beenToAccessibility,
                         byHand = byHand(state, lines),
                         onAllowPhone = { request(askPhone, Sims.PERMISSION) },
+                        onOpenWifi = ::openWifi,
                         onOpenAccessibility = ::openAccessibility,
                         onOpenAppInfo = ::openAppSettings,
                         onByHand = ::doByHand,
                         onBack = ::leaveSetup,
-                    )
-                    Screen.HELPER -> HelperScreen(
-                        HelperUi(
-                            state = helper,
-                            knownHere = state.hadHelper,
-                            seesPhone = seesPhone,
-                            hasDeveloperOptions = hasDeveloperOptions,
-                            hasUsbDebugging = hasUsbDebugging,
-                            isRefused = cutter.helper.isRefused,
-                            cameBackWithout = beenToHelper,
-                        ),
-                        this@MainActivity,
-                        ::leaveSetup,
                     )
                 }
                 Explanation()
@@ -385,7 +373,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         val cutStep = CutStep(
             cutting = state.wantsCallsCut,
             done = state.wantsCallsCut && isCut && cutting !is Cutter.Status.Working,
-            underWay = cutting is Cutter.Status.Working,
+            underWay = cutting is Cutter.Status.Working || state.settingUp && work is Autopilot.Status.Working,
         ).takeIf { lines.isNotEmpty() && (state.wantsCallsCut || state.hasCut) }
         val steps = Steps.of(state, lines, underWay = work is Autopilot.Status.Working) + listOfNotNull(cutStep)
         val done = steps.isNotEmpty() && steps.all { it.done }
@@ -519,23 +507,31 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
             // Missing contacts access is only pointed out on the screen; refusing it is a valid choice.
             goal.mode == CallMode.BUSY -> if (isCallerIdApp) stopCalls(goal) else explain = Explain.BUSY
             seesPhone && lacksJio(goal.mode) -> stopCalls(goal)
-            goal.cutsCalls -> when {
-                !seesPhone || cutter.helper.state.value != HelperState.READY -> {
-                    afterSetup = goal
-                    screen = Screen.HELPER
-                }
-                !store.now.knowsCut -> {
-                    afterSetup = goal
-                    explain = Explain.CUT
-                }
-                else -> stopCalls(goal)
+            goal.cutsCalls && !store.now.knowsCut -> {
+                afterSetup = goal
+                explain = Explain.CUT
             }
-            seesPhone && canPress -> stopCalls(goal)
+            isSetUpFor(goal) -> stopCalls(goal)
             else -> {
                 afterSetup = goal
                 screen = Screen.SETUP
             }
         }
+    }
+
+    /**
+     * The app has to be shown to the phone's wireless debugging first.
+     *
+     * @param goal what the user has asked for just now, or null when it is what they want already.
+     */
+    private fun setsUpHelper(goal: Goal?): Boolean = cutter.helper.state.value == HelperState.NEW &&
+        if (goal != null) goal.cutsCalls else cutter.isNeeded(store.now)
+
+    /** Android allows everything that the app needs for this. */
+    private fun isSetUpFor(goal: Goal?): Boolean {
+        val helper = setsUpHelper(goal)
+        val presses = helper || if (goal != null) !goal.cutsCalls else autopilot.isNeeded
+        return seesPhone && (canPress || !presses) && (hasWifi || !helper)
     }
 
     private fun lacksJio(mode: CallMode): Boolean {
@@ -560,10 +556,12 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         readAccess()
         lineMonitor.refresh()
         settle()
+        val isNew = setsUpHelper(goal = null)
+        store.update { copy(settingUp = isNew) }
         cutter.tryAgain()
         when {
             !autopilot.isNeeded -> autopilot.stop()
-            seesPhone && canPress -> autopilot.start()
+            isSetUpFor(goal = null) -> autopilot.start()
             else -> {
                 autopilot.stop()
                 setUp()
@@ -602,55 +600,20 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     private fun leaveSetup() {
         afterSetup = null
         beenToAccessibility = false
-        beenToHelper = false
         screen = Screen.HOME
     }
 
-    /** Does what the user wanted in the first place as soon as Android allows it. */
+    /** Does what the user wanted in the first place as soon as everything for it is there. */
     private fun continueAfterSetup() {
-        if (!seesPhone) return
         val goal = afterSetup
-        when (screen) {
-            Screen.SETUP -> if (!canPress && (goal != null || autopilot.isNeeded)) return
-            Screen.HELPER -> if (cutter.helper.state.value != HelperState.READY) return
-            else -> return
-        }
-        val wasHelper = screen == Screen.HELPER
+        if (screen != Screen.SETUP || !isSetUpFor(goal)) return
         leaveSetup()
-        when {
-            goal == null -> goThere()
-            wasHelper -> startStoppingCalls(goal)
-            else -> stopCalls(goal)
-        }
+        if (goal == null) goThere() else stopCalls(goal)
     }
 
-    // Shizuku
-
-    override fun setUpHelper() {
-        afterSetup = null
-        screen = Screen.HELPER
+    override fun openWifi() {
+        open(Intent(Settings.Panel.ACTION_WIFI)) || open(Intent(Settings.ACTION_WIFI_SETTINGS))
     }
-
-    override fun allowPhone() = request(askPhone, Sims.PERMISSION)
-
-    override fun getHelper() {
-        open(Intent(Intent.ACTION_VIEW, Helper.DOWNLOAD.toUri()))
-    }
-
-    override fun openAboutPhone() {
-        open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
-    }
-
-    override fun openDeveloperOptions() {
-        open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
-    }
-
-    override fun openHelper() {
-        beenToHelper = true
-        packageManager.getLaunchIntentForPackage(Helper.PACKAGE)?.let(::open)
-    }
-
-    override fun askHelper() = cutter.helper.ask()
 
     // Only the calls to Jio
 
@@ -660,15 +623,13 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         explain = Explain.STRONGER
     }
 
-    override fun tryCutAgain() {
-        problem = null
-        cutter.tryAgain()
-    }
-
     override fun pointsReset() = cutter.takeAsReset()
 
     override fun copyReport() {
-        lifecycleScope.launch { copy("${aboutPhone()}\n${withContext(Dispatchers.Default) { cutter.report() }}") }
+        val trouble = (autopilot.status.value as? Autopilot.Status.Stuck)?.trouble?.let { "\n${it.why} ${it.at}\n${it.page}" }
+        lifecycleScope.launch {
+            copy("${aboutPhone()}\n${withContext(Dispatchers.Default) { cutter.report() }}${trouble.orEmpty()}")
+        }
     }
 
     /** The user has just allowed the app to press things, or that has come to an end. */
@@ -684,13 +645,13 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
 
     private fun openAccessibility() {
         beenToAccessibility = true
-        // Settings pages that understand this mark the app in the list.
         val own = ComponentName(this, SimSwitchService::class.java).flattenToString()
-        val page = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            .putExtra(":settings:fragment_args_key", own)
-            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", own) })
-        if (!open(page)) open(Intent(Settings.ACTION_SETTINGS))
+        open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).marking(own)) || open(Intent(Settings.ACTION_SETTINGS))
     }
+
+    /** Settings pages that understand this go to that line in their list and mark it. */
+    private fun Intent.marking(line: String): Intent = putExtra(":settings:fragment_args_key", line)
+        .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", line) })
 
     /** What the user would have to press on the SIM page, or null when it takes more than that. */
     private fun byHand(state: State, lines: List<Line>): String? {
@@ -718,6 +679,15 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
     override fun tryAgain() {
         problem = null
         goThere()
+    }
+
+    override fun openAboutPhone() {
+        open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) || open(Intent(Settings.ACTION_SETTINGS))
+    }
+
+    override fun openDeveloperOptions() {
+        val page = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).marking("toggle_adb_wireless")
+        open(page) || open(Intent(Settings.ACTION_SETTINGS))
     }
 
     override fun openSimPage() {
@@ -810,7 +780,7 @@ class MainActivity : ComponentActivity(), HomeActions, HelperActions, Pages {
         val (title, text) = when (explain) {
             Explain.VPN -> "Android will ask about a VPN" to
                 "Tap OK on the next screen. A VPN is the only switch Android gives an app for " +
-                "cutting off others. Nothing leaves your phone: this app has no internet access itself."
+                "cutting off others. Nothing leaves your phone through it."
 
             Explain.BUSY -> "Android will ask two things" to
                 "First pick Sanjoy ingti sleep as the caller ID and spam app, so it can decline " +

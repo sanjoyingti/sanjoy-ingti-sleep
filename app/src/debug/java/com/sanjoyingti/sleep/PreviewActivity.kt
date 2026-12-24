@@ -13,9 +13,6 @@ import com.sanjoyingti.sleep.calls.Why
 import com.sanjoyingti.sleep.ui.AppSummary
 import com.sanjoyingti.sleep.ui.CallsNow
 import com.sanjoyingti.sleep.ui.CutUi
-import com.sanjoyingti.sleep.ui.HelperActions
-import com.sanjoyingti.sleep.ui.HelperScreen
-import com.sanjoyingti.sleep.ui.HelperUi
 import com.sanjoyingti.sleep.ui.HomeActions
 import com.sanjoyingti.sleep.ui.HomeScreen
 import com.sanjoyingti.sleep.ui.HomeUi
@@ -92,7 +89,13 @@ class PreviewActivity : ComponentActivity() {
         callsNow = CallsNow.NOT_BACK,
     )
 
-    private fun cut(done: Boolean, working: Boolean = false, helper: HelperState = HelperState.READY, works: Boolean? = null) =
+    private fun cut(
+        done: Boolean,
+        working: Boolean = false,
+        helper: HelperState = HelperState.READY,
+        works: Boolean? = null,
+        trouble: Trouble? = null,
+    ) =
         base.copy(
             appsOn = true,
             appsSettled = true,
@@ -103,7 +106,7 @@ class PreviewActivity : ComponentActivity() {
             others = emptyList(),
             isCallerIdApp = false,
             steps = listOf(CutStep(cutting = true, done = done, underWay = working)),
-            cut = CutUi(helper, works, stronger = false, strongerFailed = false),
+            cut = CutUi(helper, hasWifi = helper != HelperState.STOPPED, works, stronger = false, strongerFailed = false, trouble),
             callsNow = when {
                 !done || works == false -> CallsNow.RINGING
                 works == true -> CallsNow.STOPPED
@@ -115,7 +118,7 @@ class PreviewActivity : ComponentActivity() {
         callsOn = false,
         comingBack = true,
         steps = listOf(CutStep(cutting = false, done = false, underWay = working)),
-        cut = CutUi(helper, works = true, stronger = false, strongerFailed = false),
+        cut = CutUi(helper, hasWifi = false, works = true, stronger = false, strongerFailed = false),
         callsNow = CallsNow.NOT_BACK,
     )
 
@@ -126,18 +129,20 @@ class PreviewActivity : ComponentActivity() {
         enableEdgeToEdge()
         val scene = intent.getStringExtra("scene").orEmpty()
         setContent {
-            if (scene.startsWith("helper")) {
-                SleepTheme(Quietness.NONE) { HelperScreen(helper(scene), NoActions) {} }
-            } else if (scene.startsWith("allow")) {
+            if (scene.startsWith("allow")) {
+                val setsUp = scene.startsWith("allow_helper")
                 SleepTheme(Quietness.NONE) {
                     SetupScreen(
                         mode = CallMode.NOT_REACHABLE.takeUnless { scene == "allow_back" },
-                        seesPhone = scene != "allow_phone",
+                        seesPhone = scene !in setOf("allow_phone", "allow_helper_first"),
+                        setsUpHelper = setsUp,
+                        hasWifi = scene !in setOf("allow_helper_first", "allow_helper_wifi"),
                         canPress = false,
-                        hasShortcut = scene in setOf("allow_shortcut", "allow_back"),
+                        hasShortcut = scene in setOf("allow_shortcut", "allow_back", "allow_helper_shortcut"),
                         cameBackWithout = scene == "allow_restricted",
-                        byHand = if (scene == "allow_back") "switch Jio on" else "switch Jio off",
+                        byHand = if (scene == "allow_back") "switch Jio on" else "switch Jio off".takeUnless { setsUp },
                         onAllowPhone = {},
+                        onOpenWifi = {},
                         onOpenAccessibility = {},
                         onOpenAppInfo = {},
                         onByHand = {},
@@ -151,20 +156,6 @@ class PreviewActivity : ComponentActivity() {
         }
     }
 
-    private fun helper(scene: String) = HelperUi(
-        state = when (scene) {
-            "helper_get" -> HelperState.MISSING
-            "helper_old" -> HelperState.OLD
-            "helper_allow", "helper_refused" -> HelperState.NOT_ALLOWED
-            else -> HelperState.STOPPED
-        },
-        knownHere = scene in setOf("helper_again", "helper_again_off"),
-        seesPhone = scene != "helper_get",
-        hasDeveloperOptions = scene !in setOf("helper_developer", "helper_again_off"),
-        hasUsbDebugging = scene !in setOf("helper_developer", "helper_usb", "helper_again_off"),
-        isRefused = scene == "helper_refused",
-    )
-
     private fun home(scene: String): HomeUi = when (scene) {
         "cut_ready" -> cut(done = false).copy(callsOn = false, steps = emptyList(), appsOn = false)
         "cut_working" -> cut(done = false, working = true)
@@ -173,10 +164,13 @@ class PreviewActivity : ComponentActivity() {
         "cut_done" -> cut(done = true, works = true)
         "cut_fails" -> cut(done = true, works = false)
         "cut_fails_too" -> cut(done = true, works = false).run { copy(cut = cut.copy(stronger = true)) }
-        "cut_no_helper" -> cut(done = false, helper = HelperState.STOPPED)
-        "cut_stuck" -> cut(done = false).run { copy(cut = cut.copy(trouble = trouble(0, Why.STILL_OPEN))) }
+        "cut_new" -> cut(done = false, helper = HelperState.NEW)
+        "cut_lost" -> cut(done = false, helper = HelperState.NEW, trouble = trouble(0, Why.NO_WAY))
+        "cut_blocked" -> cut(done = false, helper = HelperState.NEW, trouble = trouble(0, Why.GREYED_OUT))
+        "cut_no_wifi" -> cut(done = false, helper = HelperState.STOPPED)
+        "cut_stuck" -> cut(done = false, trouble = trouble(0, Why.STILL_OPEN))
         "cut_back" -> cutBack(HelperState.READY, working = true)
-        "cut_back_no_helper" -> cutBack(HelperState.STOPPED)
+        "cut_back_no_wifi" -> cutBack(HelperState.STOPPED)
         "both_busy" -> base.copy(appsOn = true, appsSettled = true, callsOn = true, callsNow = CallsNow.STOPPED)
         "busy_only" -> base.copy(callsOn = true, callsNow = CallsNow.STOPPED)
         "contacts_ring" -> base.copy(callsOn = true, seesContacts = false, callsNow = CallsNow.CONTACTS_RING)
@@ -208,20 +202,13 @@ class PreviewActivity : ComponentActivity() {
         else -> base
     }
 
-    private object NoActions : HomeActions, HelperActions {
+    private object NoActions : HomeActions {
         override fun setWay(keepsInternet: Boolean) = Unit
-        override fun setUpHelper() = Unit
+        override fun openWifi() = Unit
         override fun cutChecked(works: Boolean) = Unit
         override fun tryStronger() = Unit
-        override fun tryCutAgain() = Unit
         override fun pointsReset() = Unit
         override fun copyReport() = Unit
-        override fun allowPhone() = Unit
-        override fun getHelper() = Unit
-        override fun openAboutPhone() = Unit
-        override fun openDeveloperOptions() = Unit
-        override fun openHelper() = Unit
-        override fun askHelper() = Unit
         override fun setApps(on: Boolean) = Unit
         override fun chooseApps() = Unit
         override fun setCalls(on: Boolean) = Unit

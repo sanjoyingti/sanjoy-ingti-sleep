@@ -1,0 +1,143 @@
+package com.sanjoyingti.sleep.keeper
+
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.system.exitProcess
+
+/**
+ * A small program next to the app. The phone's debugging starts it, so it has the rights of that, and it goes on
+ * when debugging over Wi-Fi is switched off again. That lets the app cut calls and bring them back without Wi-Fi,
+ * until the phone restarts or USB debugging is switched off.
+ *
+ * It does nothing but wait for the app, and it only runs the few tools that the app needs for calls.
+ */
+object Keeper {
+
+    /** The first words of what it does, apart from [ALIVE], [RENEW] and [END]. */
+    private val ALLOWED = listOf(
+        listOf("content", "query", "--uri", POINTS),
+        listOf("content", "insert", "--uri", POINTS),
+        listOf("content", "update", "--uri", POINTS),
+        listOf("content", "delete", "--uri", POINTS),
+        listOf("cmd", "phone", "ims"),
+        listOf("logcat", "-b", "radio", "-d"),
+    )
+
+    private const val POINTS = "content://telephony/carriers"
+
+    const val ALIVE = "alive"
+
+    /** Hands over to the program of a newer version of the app, whose file comes after this word. */
+    const val RENEW = "renew"
+    const val END = "end"
+
+    const val SECRET = "SLEEP_SECRET"
+    const val PORT = "SLEEP_PORT"
+    const val APP = "SLEEP_APP"
+    const val VERSION = "SLEEP_VERSION"
+
+    /** How it shows up in the phone's list of processes. */
+    const val NAME = "sanjoy_ingti_sleep_keeper"
+
+    private const val PATIENCE = 5_000
+    private const val TOOL_PATIENCE = 20L
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val secret = System.getenv(SECRET)?.toByteArray() ?: exitProcess(2)
+        val port = System.getenv(PORT)?.toIntOrNull() ?: exitProcess(2)
+        val door = open(port) ?: exitProcess(3)
+        leaveWithApp()
+        val hands = Executors.newCachedThreadPool()
+        while (true) {
+            val visitor = door.accept()
+            hands.execute {
+                // Whoever does not know the secret, or says nothing, is not worth a word.
+                runCatching { visitor.use { serve(it, secret, door) } }
+            }
+        }
+    }
+
+    /** The one before it may need a moment to make room. */
+    private fun open(port: Int): ServerSocket? {
+        repeat(20) {
+            try {
+                return ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(InetAddress.getByName(Talk.PHONE_ITSELF), port))
+                }
+            } catch (_: IOException) {
+                Thread.sleep(250)
+            }
+        }
+        return null
+    }
+
+    /** When the app is gone, nobody needs this any more. */
+    private fun leaveWithApp() {
+        val app = System.getenv(APP) ?: return
+        Thread {
+            while (true) {
+                Thread.sleep(TimeUnit.HOURS.toMillis(1))
+                if (run(listOf("pm", "path", app)).isBlank()) exitProcess(0)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun serve(visitor: Socket, secret: ByteArray, door: ServerSocket) {
+        visitor.soTimeout = PATIENCE
+        val talk = Talk(visitor, secret, isKeeper = true)
+        val words = Talk.unpack(talk.receive())
+        when (words.firstOrNull()) {
+            ALIVE -> talk.send(System.getenv(VERSION).orEmpty().toByteArray())
+            END -> {
+                talk.send(ByteArray(0))
+                exitProcess(0)
+            }
+            RENEW -> {
+                door.close()
+                renew(File(words[1]), words[2])
+                talk.send(ByteArray(0))
+                exitProcess(0)
+            }
+            else -> {
+                if (!isAllowed(words)) throw SecurityException("Not one of its tasks: $words")
+                talk.send(run(words).toByteArray())
+            }
+        }
+    }
+
+    fun isAllowed(words: List<String>): Boolean = ALLOWED.any { start ->
+        // The entries are below the address of the list.
+        words.size >= start.size && start.indices.all { if (start[it] == POINTS) isPoint(words[it]) else words[it] == start[it] }
+    }
+
+    private fun isPoint(address: String) = address == POINTS || address.startsWith("$POINTS/")
+
+    private fun run(words: List<String>): String {
+        val tool = ProcessBuilder(words).redirectErrorStream(true).start()
+        tool.outputStream.close()
+        val end = Thread {
+            if (!tool.waitFor(TOOL_PATIENCE, TimeUnit.SECONDS)) tool.destroyForcibly()
+        }.apply { isDaemon = true }
+        end.start()
+        return tool.inputStream.bufferedReader().readText()
+    }
+
+    private fun renew(file: File, version: String) {
+        ProcessBuilder("sh", "-c", startCommand(NAME)).apply {
+            environment()["CLASSPATH"] = file.path
+            environment()[VERSION] = version
+        }.start().waitFor(5, TimeUnit.SECONDS)
+    }
+
+    /** Lets go of whoever starts it, so it does not end together with that. Everything else is in the environment. */
+    fun startCommand(name: String): String =
+        "(setsid app_process /system/bin --nice-name=$name ${Keeper::class.java.name} </dev/null >/dev/null 2>&1 &)"
+}

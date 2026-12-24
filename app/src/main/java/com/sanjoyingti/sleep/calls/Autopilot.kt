@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.sanjoyingti.sleep.QuietPoint
+import com.sanjoyingti.sleep.cutter
 import com.sanjoyingti.sleep.store
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,17 +30,19 @@ interface Pages {
 
     /** @param subscription Android's number for the SIM in this slot. */
     fun openAccessPoints(slot: Int, subscription: Int)
+    fun openAboutPhone()
+    fun openDeveloperOptions()
 }
 
 /**
- * Gets the phone to where the user wants it by pressing its own settings pages: the switches of the SIMs
- * and the access points of the Jio SIM. [Plan] says what comes next.
+ * Gets the phone to where the user wants it by pressing its own settings pages: the switches of the SIMs,
+ * the access points of the Jio SIM, and wireless debugging. [Plan] says what comes next.
  *
  * It needs the accessibility permission for that, and keeps it no longer than necessary: payment apps such
  * as Google Pay refuse to work while an app from outside the Play Store has it. So it goes back as soon as
  * the work is done or stuck, and the user allows it anew the next time.
  */
-class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
+class Autopilot(private val context: Context) : SimPhone, AccessPointPhone, DebugPhone {
 
     sealed interface Status {
         data object Idle : Status
@@ -110,8 +113,9 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
         if (Plan.wantedOff(state, on).isNotEmpty()) noteDown(Plan.toSwitchOff(state, on, sims.dataSlot()))
     }
 
+    private var banner: Banner? = null
+
     private suspend fun work(): Trouble? {
-        var banner: Banner? = null
         var last: Errand? = null
         try {
             while (true) {
@@ -124,7 +128,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
                 val service = withTimeoutOrNull(SERVICE_PATIENCE) { SimSwitchService.connected.filterNotNull().first() }
                     ?: return Trouble(null, Why.NO_SERVICE, "")
                 if (banner == null) banner = Banner(service)
-                withContext(Dispatchers.Main) { banner.say(errand.inWords()) }
+                show(errand.inWords())
 
                 val trouble = run(errand)
                 SimSwitchService.connected.value?.comeBack()
@@ -133,11 +137,19 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
                 if (trouble != null) return trouble
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.Main) { banner?.hide() }
+            withContext(NonCancellable + Dispatchers.Main) {
+                banner?.hide()
+                banner = null
+            }
         }
     }
 
+    private suspend fun show(text: String) {
+        withContext(Dispatchers.Main) { banner?.say(text) }
+    }
+
     private suspend fun run(errand: Errand): Trouble? = when (errand) {
+        Errand.SET_UP -> setUp()
         Errand.SIMS_OFF -> switchOff()
         Errand.SIMS_ON -> switchOn()
         Errand.RESTORE_ACCESS_POINT -> onAccessPoints { drop(context.store.now.oldPoint) }.also { trouble ->
@@ -213,7 +225,47 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
 
     override fun selecting() = context.store.update { copy(reconnect = true) }
 
-    // Both
+    // The pages for debugging
+
+    private suspend fun setUp(): Trouble? {
+        val helper = context.cutter.helper
+        val presser = DebugPresser(this)
+        val trouble = presser.work() ?: helper.start(presser.port)
+        // It is tried once. After that the user decides.
+        context.store.update { copy(settingUp = false) }
+        return trouble
+    }
+
+    private val words by lazy { debugWords(context) }
+
+    override val hasDeveloperOptions: Boolean get() = context.cutter.helper.hasDeveloperOptions
+
+    override fun debugPage(): DebugPage? = SimSwitchService.connected.value?.let { service ->
+        service.pieces(withQuestions = true).takeIf { it.isNotEmpty() }?.let { DebugPage(it, words) }
+    }
+
+    override suspend fun openAboutPhone(): Boolean = openFromAnywhere(Pages::openAboutPhone)
+
+    override suspend fun openDeveloperOptions(): Boolean = openFromAnywhere(Pages::openDeveloperOptions)
+
+    /** The user may be on one of the phone's pages by now, and only this app's own screen may open the next one. */
+    private suspend fun openFromAnywhere(page: Pages.() -> Unit): Boolean {
+        if (pages.value == null) SimSwitchService.connected.value?.comeBack()
+        return open(page)
+    }
+
+    override suspend fun pair(port: Int, code: String): Boolean = context.cutter.helper.pair(port, code)
+
+    override suspend fun say(what: Hint) = show(
+        when (what) {
+            Hint.WORKING -> "Setting up. Please don't touch the screen…"
+            Hint.PIN -> "Please enter your PIN. The app then goes on."
+            Hint.BUILD_NUMBER -> "Please tap Software information, then Build number 7 times."
+            Hint.CODE -> "Please open Wireless debugging, switch it on and tap Pair device with pairing code."
+        },
+    )
+
+    // All of them
 
     override fun now(): Long = SystemClock.uptimeMillis()
 
@@ -228,6 +280,7 @@ class Autopilot(private val context: Context) : SimPhone, AccessPointPhone {
     private fun Errand.inWords(): String {
         val state = context.store.now
         return when (this) {
+            Errand.SET_UP -> "Setting up. Please don't touch the screen…"
             Errand.RESTORE_ACCESS_POINT -> "Bringing your old access point back…"
             Errand.SIMS_OFF -> when {
                 state.wantsJioOff -> "Switching Jio off…"

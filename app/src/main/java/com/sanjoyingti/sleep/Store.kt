@@ -88,8 +88,8 @@ data class State(
     val cutWorks: Boolean? = null,
     /** The user has read what else does not work while calls are cut. */
     val knowsCut: Boolean = false,
-    /** Shizuku has worked on this phone before, so it only has to be started again. */
-    val hadHelper: Boolean = false,
+    /** The user has asked for the app's helper to be set up. Not kept, so it does not start over by itself. */
+    val settingUp: Boolean = false,
 
     /** SIMs that version 1.0 made pass their calls on, which the network does until told to stop. */
     val oldDiverts: Set<Int> = emptySet(),
@@ -163,7 +163,6 @@ class Store(context: Context) {
         strongerFailed = prefs.getBoolean("strongerFailed", false),
         cutWorks = if ("cutWorks" in prefs) prefs.getBoolean("cutWorks", false) else null,
         knowsCut = prefs.getBoolean("knowsCut", false),
-        hadHelper = prefs.getBoolean("hadHelper", false),
         oldDiverts = slots("oldDiverts").toSet(),
         askedNotifications = prefs.getBoolean("askedNotifications", false),
     )
@@ -189,7 +188,6 @@ class Store(context: Context) {
         putBoolean("strongerFailed", s.strongerFailed)
         if (s.cutWorks == null) remove("cutWorks") else putBoolean("cutWorks", s.cutWorks)
         putBoolean("knowsCut", s.knowsCut)
-        putBoolean("hadHelper", s.hadHelper)
         putString("oldDiverts", s.oldDiverts.joinToString(","))
         putBoolean("askedNotifications", s.askedNotifications)
     }

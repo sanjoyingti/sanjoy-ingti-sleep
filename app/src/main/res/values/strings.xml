@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Sanjoy ingti sleep</string>
     <string name="sim_switch_summary">Stops phone calls and lets them in again by itself</string>
-    <string name="sim_switch_description">When you stop phone calls with \"Not reachable\" or \"Switched off\", the app opens the phone\'s own SIM page, presses there what you would otherwise press by hand, and comes back. Then it switches this permission off again by itself, because Google Pay and other payment apps do not work while it is on. It uses the permission for nothing else, and it has no internet access.</string>
+    <string name="sim_switch_description">When you stop phone calls with \"Not reachable\" or \"Switched off\", the app opens the phone\'s own settings pages, presses there what you would otherwise press by hand, and comes back. Then it switches this permission off again by itself, because Google Pay and other payment apps do not work while it is on. It uses the permission for nothing else, and sends nothing to anyone.</string>
 </resources>
