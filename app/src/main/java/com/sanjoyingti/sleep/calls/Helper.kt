@@ -100,7 +100,7 @@ class Helper(private val context: Context) : Shell {
     /** The app was updated, so the program of the old version makes room for that of the new one. */
     private fun renew() {
         runCatching { line()?.ask(listOf(Keeper.RENEW, context.applicationInfo.sourceDir, VERSION)) }
-        waitFor(VERSION::equals)
+        if (waitFor(VERSION::equals)) tellLast()
     }
 
     private fun waitFor(version: (String?) -> Boolean): Boolean {
@@ -114,6 +114,20 @@ class Helper(private val context: Context) : Shell {
         } catch (problem: IOException) {
             throw Refused("The helper does not answer: ${problem.message}")
         }
+    }
+
+    /**
+     * Whoever uninstalls the app while calls are cut would never get them back. So the keeper runs these commands
+     * when the app is gone.
+     */
+    suspend fun keepForLast(commands: List<List<String>>) = withContext(Dispatchers.IO) {
+        prefs.edit { putString(LAST, commands.joinToString("\n") { it.joinToString("\t") }) }
+        tellLast()
+    }
+
+    private fun tellLast() {
+        val commands = prefs.getString(LAST, null).orEmpty().lines().filter(String::isNotEmpty)
+        runCatching { line()?.ask(listOf(Keeper.LAST) + commands) }.onFailure { Log.w(TAG, "The keeper was not told", it) }
     }
 
     /** Answers the code that the phone shows. */
@@ -230,6 +244,7 @@ class Helper(private val context: Context) : Shell {
             input = "$secret\n",
         )
         if (!waitFor { it != null }) throw IOException("No answer from it. The phone says: ${said.trim().take(300)}")
+        tellLast()
     }
 
     /** It is only on while it is needed. */
@@ -259,6 +274,7 @@ class Helper(private val context: Context) : Shell {
         const val SECRET = "secret"
         const val PORT = "port"
         const val PLACES = "places"
+        const val LAST = "last"
 
         const val TRIES = 3
         const val STAYS_FOR = 2_500L

@@ -158,6 +158,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         if (state.closed != null && (!cutting || stronger)) openPoints(state.closed, wanted)
         if (state.unbound != null && (!cutting || !stronger)) {
             cut.bind(state.unbound.slot)
+            helper.keepForLast(emptyList())
             context.store.update { copy(unbound = null) }
         }
         if (!cutting) return null
@@ -183,6 +184,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         cut.close(subscription, network(subscription), before) { noted ->
             context.store.update { copy(closed = Closed(noted, isComplete = false, sawLine)) }
         }
+        context.store.now.closed?.let { helper.keepForLast(cut.openLater(it.before)) }
         // A call that is under way keeps the connection up until it ends.
         val isGone = !sawLine || waitFor(GOES_WITHIN) { !line.isOpen(subscription) || isOutdated(wanted) }
         // It stays marked as incomplete then, and what was closed is opened again.
@@ -199,6 +201,7 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
     private suspend fun openPoints(closed: Closed, wanted: Pair<Boolean, Boolean>) {
         val subscription = sims.jio()?.subscriptionId
         cut.open(closed.before)
+        helper.keepForLast(emptyList())
         context.store.update { copy(closed = null) }
         if (closed.sawLine && subscription != null) {
             _isSlow.value = !waitFor(BACK_WITHIN) { line.isOpen(subscription) || isOutdated(wanted) }
@@ -211,8 +214,10 @@ class Cutter(private val context: Context, val helper: Helper, val line: CallLin
         context.store.update { copy(unbound = Unbound(slot, starts, System.currentTimeMillis())) }
         context.store.flush()
         try {
+            helper.keepForLast(cut.bindLater(slot))
             cut.unbind(slot)
         } catch (refused: Refused) {
+            helper.keepForLast(emptyList())
             context.store.update { copy(unbound = null) }
             throw refused
         }

@@ -125,6 +125,24 @@ object CallPoints {
         is PointChange.Drop -> listOf("content", "delete", "--uri", "$LIST/$id")
     }
 
+    /**
+     * The commands that do what [toOpen] says, for whoever runs them much later. Meanwhile the user may have reset
+     * the list, so they only touch an entry that is still as it is now.
+     */
+    fun toOpenLater(points: List<Point>, before: List<Point>): List<List<String>> = toOpen(points, before).mapNotNull { change ->
+        when (change) {
+            is PointChange.Edit -> {
+                val now = points.first { it.id == change.id }
+                val same = "_id=${now.id} AND apn=${now.apn.quoted()} AND type=${now.types.quoted()}"
+                listOf("content", "update", "--uri", LIST) + change.values.bound() + listOf("--where", same)
+            }
+            is PointChange.Drop -> dropNamed(OWN_NAME)
+            is PointChange.Add -> null
+        }
+    }
+
+    private fun String.quoted() = "'${replace("'", "''")}'"
+
     private fun Map<String, Any>.bound(): List<String> = flatMap { (column, value) ->
         listOf("--bind", if (value is Long) "$column:i:$value" else "$column:s:$value")
     }

@@ -1506,6 +1506,16 @@ def update_helper():
     check("and come back", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
 
 
+@section("Uninstalled while calls are cut")
+def uninstalled():
+    check("cut", cut(), screen_text())
+    adb("uninstall", PKG)
+    check("the app is gone, and the calls are still cut", not uid(PKG) and points()[1][1] == "ims.sleep-off", points())
+    check("its helper brings them back and leaves", wait_until(lambda: points() == JIO_POINTS and not keeper(), 180),
+          (points(), keeper()))
+    without_jio()
+
+
 def service_for_calls():
     return sh("cmd phone ims get-ims-service -s 0 -c")
 
@@ -1557,7 +1567,8 @@ def stronger():
 
 @section("After an update, and without being the caller ID app")
 def update():
-    adb("uninstall", PKG)
+    if uid(PKG):
+        adb("uninstall", PKG)
     check("the version before installs", "Success" in install(os.environ.get("OLD_APK") or sys.argv[1]))
     for permission in ("READ_PHONE_STATE", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{permission}")
@@ -1743,7 +1754,7 @@ def main():
     first = [first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
              set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission]
     second = [self_setup, keep_internet, helper_gone, cut_restart, update_helper, stronger, talks_to_nobody, shapes,
-              takeover, old_divert, update, pictures]
+              takeover, old_divert, uninstalled, update, pictures]
     steps = {"first": first, "second": second}.get(os.environ.get("PART"), first + second)
     only = os.environ.get("ONLY")
     for step in [prepare, *steps, crashes]:

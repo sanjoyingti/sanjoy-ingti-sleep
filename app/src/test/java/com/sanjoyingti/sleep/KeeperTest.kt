@@ -52,12 +52,13 @@ class KeeperTest {
         )
         val closing = CallPoints.toClose(points, "405857").map { it.command() }
         val own = CallPoints.toClose(points.take(1), "405857").map { it.command() }
+        val last = CallPoints.toOpenLater(points.map { it.copy(apn = "ims.sleep-off") }, points)
         val looking = listOf(CallPoints.ofSim(1), CallPoints.ofNetwork("405857"), CallPoints.changed(points), CallPoints.dropNamed("Quiet"))
         val stronger = listOf(
             listOf("cmd", "phone", "ims", "set-ims-service", "-s", "0", "-c", "-f", "0,1", "none"),
             listOf("logcat", "-b", "radio", "-d", "-t", "3000"),
         )
-        (closing + own + looking + stronger).forEach { assertTrue("$it", Keeper.isAllowed(it)) }
+        (closing + own + last + looking + stronger).forEach { assertTrue("$it", Keeper.isAllowed(it)) }
     }
 
     @Test

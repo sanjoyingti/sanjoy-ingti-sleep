@@ -41,6 +41,9 @@ class CallCut(private val shell: Shell) {
         }
     }
 
+    /** The commands for that, for when the app can't do it any more. */
+    suspend fun openLater(before: List<Point>): List<List<String>> = CallPoints.toOpenLater(changedPoints(before), before)
+
     /** The entry of version 1.2 goes. Android takes another one for internet by itself. */
     suspend fun dropQuiet() {
         ask(CallPoints.dropNamed(AccessPoint.NAME))
@@ -64,6 +67,8 @@ class CallCut(private val shell: Shell) {
     suspend fun unbind(slot: Int) = service(slot, "set-ims-service", "-s", "$slot", "-c", "-f", "0,1", "none")
 
     suspend fun bind(slot: Int) = service(slot, "clear-ims-service-override", "-s", "$slot")
+
+    fun bindLater(slot: Int): List<List<String>> = listOf(listOf("cmd", "phone", "ims", "clear-ims-service-override", "-s", "$slot"))
 
     private suspend fun service(slot: Int, vararg words: String) {
         val answer = ask(listOf("cmd", "phone", "ims", *words))

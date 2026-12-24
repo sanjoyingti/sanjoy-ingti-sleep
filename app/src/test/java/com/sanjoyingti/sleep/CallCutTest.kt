@@ -59,10 +59,12 @@ class CallCutTest {
             return ""
         }
 
-        private fun matches(row: Map<String, String>, where: String) = where.split(" OR ").any { part ->
-            when {
-                " LIKE " in part -> row.getValue(part.substringBefore(" ")).endsWith(part.substringAfter("'%").dropLast(1))
-                else -> row.getValue(part.substringBefore('=')) == part.substringAfter('=').trim('\'')
+        private fun matches(row: Map<String, String>, where: String) = where.split(" OR ").any { either ->
+            either.split(" AND ").all { part ->
+                when {
+                    " LIKE " in part -> row.getValue(part.substringBefore(" ")).endsWith(part.substringAfter("'%").dropLast(1))
+                    else -> row.getValue(part.substringBefore('=')) == part.substringAfter('=').trim('\'')
+                }
             }
         }
 
@@ -105,6 +107,19 @@ class CallCutTest {
         assertEquals("calls find no way", null, phone.wayForCalls())
         assertEquals("internet goes on", "jionet", phone.wayForInternet())
         whileClosed(noted)
+
+        // The app is uninstalled, and its helper does what it was told for that case.
+        val whenClosed = phone.rows.map { it.toMutableMap() }
+        val last = cut.openLater(noted)
+        last.forEach { phone.run(it) }
+        assertEquals("everything is as before for someone who has uninstalled the app", before, phone.rows.map { it.toMap() })
+        // By then, the user has reset the list by hand.
+        val reset = phone.rows.map { it.toMap() }
+        last.forEach { phone.run(it) }
+        assertEquals("what is right already stays", reset, phone.rows.map { it.toMap() })
+        phone.rows.clear()
+        phone.rows += whenClosed
+
         cut.open(noted)
         assertEquals("everything is as before", before, phone.rows.map { it.toMap() })
         assertEquals("ims", phone.wayForCalls())

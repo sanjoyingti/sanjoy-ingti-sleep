@@ -19,7 +19,7 @@ import kotlin.system.exitProcess
  */
 object Keeper {
 
-    /** The first words of what it does, apart from [ALIVE], [RENEW] and [END]. */
+    /** The first words of what it does, apart from [ALIVE], [LAST], [RENEW] and [END]. */
     private val ALLOWED = listOf(
         listOf("content", "query", "--uri", POINTS),
         listOf("content", "insert", "--uri", POINTS),
@@ -32,6 +32,9 @@ object Keeper {
     private const val POINTS = "content://telephony/carriers"
 
     const val ALIVE = "alive"
+
+    /** What to do when the app is uninstalled comes after this word: commands, with a tab between their words. */
+    const val LAST = "last"
 
     /** Hands over to the program of a newer version of the app, whose file comes after this word. */
     const val RENEW = "renew"
@@ -47,6 +50,10 @@ object Keeper {
 
     private const val PATIENCE = 5_000
     private const val TOOL_PATIENCE = 20L
+    private const val LOOKS_EVERY = 60_000L
+
+    @Volatile
+    private var last = emptyList<List<String>>()
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -82,11 +89,13 @@ object Keeper {
     /** When the app is gone, nobody needs this any more. */
     private fun leaveWithApp() {
         val app = System.getenv(APP) ?: return
+        val file = File(System.getenv("CLASSPATH").orEmpty())
+        // An update takes the file away as well, but then the phone still knows the app.
+        fun isThere() = file.exists() || run(listOf("pm", "path", app)).isNotBlank()
         Thread {
-            while (true) {
-                Thread.sleep(TimeUnit.HOURS.toMillis(1))
-                if (run(listOf("pm", "path", app)).isBlank()) exitProcess(0)
-            }
+            while (isThere() || isThere()) Thread.sleep(LOOKS_EVERY)
+            last.forEach { runCatching { run(it) } }
+            exitProcess(0)
         }.apply { isDaemon = true }.start()
     }
 
@@ -106,11 +115,19 @@ object Keeper {
                 talk.send(ByteArray(0))
                 exitProcess(0)
             }
+            LAST -> {
+                last = words.drop(1).map { it.split('\t') }.onEach(::check)
+                talk.send(ByteArray(0))
+            }
             else -> {
-                if (!isAllowed(words)) throw SecurityException("Not one of its tasks: $words")
+                check(words)
                 talk.send(run(words).toByteArray())
             }
         }
+    }
+
+    private fun check(words: List<String>) {
+        if (!isAllowed(words)) throw SecurityException("Not one of its tasks: $words")
     }
 
     fun isAllowed(words: List<String>): Boolean = ALLOWED.any { start ->

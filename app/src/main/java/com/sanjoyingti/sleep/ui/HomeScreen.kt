@@ -491,6 +491,12 @@ private fun CutCheck(cut: CutUi, actions: HomeActions) {
                     else -> "Then the gentle way isn't enough on this phone. $STRONGER"
                 },
             )
+            if (cut.canGoFurther) {
+                Quiet(
+                    "Does it only ring while you are on Wi-Fi? Then switch off Wi-Fi Calling in the Phone app's settings instead.",
+                    Modifier.padding(top = 10.dp),
+                )
+            }
             Actions {
                 if (cut.canGoFurther) MainButton("Try the stronger way", "try_stronger", onClick = actions::tryStronger)
                 LinkButton("Copy details", "copy_report", actions::copyReport)

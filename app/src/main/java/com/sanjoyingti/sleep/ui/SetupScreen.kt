@@ -145,7 +145,7 @@ private fun Accessibility(setsUpHelper: Boolean, hasShortcut: Boolean, onOpen: (
             color = LocalPalette.current.text,
         )
         LinkButton("Or open accessibility", "open_accessibility", onOpen)
-        GivesBack()
+        GivesBack(asksAgain = !setsUpHelper)
         return
     }
     MainButton("Open accessibility", "open_accessibility", Modifier.padding(top = 16.dp), onClick = onOpen)
@@ -153,7 +153,7 @@ private fun Accessibility(setsUpHelper: Boolean, hasShortcut: Boolean, onOpen: (
         "Tap Installed apps, then Sanjoy ingti sleep, and switch it on. The app then comes back and carries on.",
         Modifier.padding(top = 8.dp),
     )
-    GivesBack()
+    GivesBack(asksAgain = !setsUpHelper)
     // With the helper, this was the only time.
     if (setsUpHelper) return
     Heading("Quicker next time")
@@ -164,9 +164,9 @@ private fun Accessibility(setsUpHelper: Boolean, hasShortcut: Boolean, onOpen: (
 }
 
 @Composable
-private fun GivesBack() = Quiet(
+private fun GivesBack(asksAgain: Boolean) = Quiet(
     "The app gives the accessibility permission back when it's done, because Google Pay and other payment apps don't " +
-        "work while it's on. That's why it asks every time.",
+        "work while it's on." + if (asksAgain) " That's why it asks every time." else "",
     Modifier.padding(top = 10.dp),
 )
 
@@ -175,8 +175,9 @@ private fun GivesBack() = Quiet(
 private fun WhatStays() {
     Heading("What this changes on your phone")
     Quiet(
-        "Developer options and USB debugging are switched on and stay on. The phone also remembers this app and your " +
-            "Wi-Fi for wireless debugging. A computer still can't get in unless you allow it on the phone.",
+        "Developer options and USB debugging are switched on and stay on, and a small helper of the app keeps running. " +
+            "The phone remembers this app and your Wi-Fi for wireless debugging. A computer still can't get in unless " +
+            "you allow it on the phone.",
     )
     Quiet(
         "While developer options are on, UPI in Samsung Wallet and some bank apps don't work. You can switch them off " +
