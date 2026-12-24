@@ -726,7 +726,9 @@ private fun Trouble.inWords(names: Map<Int, String>, comingBack: Boolean): Strin
         Why.REFUSED -> "The phone did not accept the access point. It says: $at"
         Why.NOT_CUT -> "Android did not go along with it. It says: $at"
         Why.NO_WIFI -> NEEDS_WIFI
-        Why.NO_WAY -> "The app did not find its way through the phone's developer options."
+        Why.NO_WAY ->
+            "The app did not find its way through the phone's developer options. Try again, and if it asks for something " +
+                "at the top of the screen, do that."
         Why.GREYED_OUT ->
             "The phone doesn't let anyone switch on wireless debugging. In the phone's settings, under Security and " +
                 "privacy, switch off Auto Blocker. Then try again."
