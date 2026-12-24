@@ -37,21 +37,7 @@ class Identity(private val key: RSAPrivateCrtKey) {
     }
 
     /** The key in the form that Android keeps it in, with the name that the phone shows under Paired devices. */
-    val publicLine: String by lazy {
-        val word = BigInteger.ONE.shiftLeft(32)
-        val packed = ByteBuffer.allocate(4 + 4 + BYTES + BYTES + 4).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(BYTES / 4)
-            .putInt((word - publicKey.modulus.modInverse(word)).toInt())
-            .put(publicKey.modulus.smallestFirst())
-            .put(BigInteger.ONE.shiftLeft(2 * 8 * BYTES).mod(publicKey.modulus).smallestFirst())
-            .putInt(publicKey.publicExponent.toInt())
-        "${Base64.getEncoder().encodeToString(packed.array())} $NAME"
-    }
-
-    private fun BigInteger.smallestFirst(): ByteArray {
-        val bytes = toByteArray().reversedArray()
-        return ByteArray(BYTES) { bytes.getOrElse(it) { 0 } }
-    }
+    val publicLine: String by lazy { "${packed(publicKey)} $NAME" }
 
     private fun der(tag: Int, content: ByteArray = ByteArray(0)): ByteArray {
         val length = when {
@@ -67,6 +53,22 @@ class Identity(private val key: RSAPrivateCrtKey) {
     companion object {
         const val NAME = "sanjoy-ingti-sleep@this-phone"
         private const val BYTES = 256
+
+        internal fun packed(key: RSAPublicKey): String {
+            val word = BigInteger.ONE.shiftLeft(32)
+            val numbers = ByteBuffer.allocate(4 + 4 + BYTES + BYTES + 4).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(BYTES / 4)
+                .putInt((word - key.modulus.modInverse(word)).toInt())
+                .put(key.modulus.smallestFirst())
+                .put(BigInteger.ONE.shiftLeft(2 * 8 * BYTES).mod(key.modulus).smallestFirst())
+                .putInt(key.publicExponent.toInt())
+            return Base64.getEncoder().encodeToString(numbers.array())
+        }
+
+        private fun BigInteger.smallestFirst(): ByteArray {
+            val bytes = toByteArray().reversedArray()
+            return ByteArray(BYTES) { bytes.getOrElse(it) { 0 } }
+        }
 
         fun create() = Identity(
             KeyPairGenerator.getInstance("RSA").apply { initialize(8 * BYTES) }.generateKeyPair().private as RSAPrivateCrtKey,

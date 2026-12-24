@@ -1157,6 +1157,17 @@ def be(who):
     adb("wait-for-device")
 
 
+def demand_keys():
+    """A real phone only lets those in over debugging whose key it knows. The virtual one lets everyone in, until it is
+    told not to. Its debugging has to start anew to notice."""
+    with open(os.path.expanduser("~/.android/adbkey.pub")) as f:
+        key = f.read().strip()
+    file = "/data/misc/adb/adb_keys"
+    root(f"mkdir -p /data/misc/adb; grep -qs '{key[:80]}' {file} || echo '{key}' >> {file}; "
+         f"chown system:shell {file}; chmod 640 {file}; restorecon {file}; setprop ro.adb.secure 1")
+    print("  the phone asks for keys:", sh("getprop ro.adb.secure"), flush=True)
+
+
 def focus():
     return sh("dumpsys window | grep mCurrentFocus")
 
@@ -1255,6 +1266,7 @@ def mobile_internet():
 @section("The app sets itself up, on the phone's real settings pages")
 def self_setup():
     check("the test has no more rights than a computer on the cable", sh("id -un") == "shell", sh("id"))
+    check("the phone only lets those in whose key it knows", sh("getprop ro.adb.secure") == "1", sh("getprop | grep adb"))
     check("Jio's access points are there", with_jio() and with_jio_points(), points())
     # Nobody has ever had developer options on this phone. The user has a PIN and is not on Wi-Fi.
     sh(f"settings put global development_settings_enabled 0; svc wifi disable; svc data enable; locksettings set-pin {PIN}")
@@ -1493,7 +1505,11 @@ def restart_phone():
     adb("wait-for-device", timeout=400)
     wait_until(lambda: sh("getprop sys.boot_completed") == "1", 400)
     sh("wm dismiss-keyguard; input keyevent 82; logcat -G 16M")
-    pause(25)
+    demand_keys()
+    root("setprop ctl.restart adbd")
+    time.sleep(4)
+    adb("wait-for-device")
+    pause(20)
 
 
 @section("An update while calls are cut")
@@ -1810,11 +1826,11 @@ def sent(user):
 @section("The app talks to nobody")
 def talks_to_nobody():
     # What it says to its helper and to the phone's debugging stays inside the phone, which Android does not count.
+    check("Chrome is in the internet", reaches(uid("com.android.chrome")))
+    check("the app's helper runs", cut() and keeper(), screen_text())
+    to_top()
+    tap("switch_calls")
     root("dumpsys netstats --poll")
-    for line in root("dumpsys netstats detail", timeout=90).splitlines():
-        if f"uid={uid('com.android.chrome')}" in line or f"uid={uid(PKG)}" in line:
-            print("  ", line[:260], flush=True)
-    print("  ", root("dumpsys connectivity trafficcontroller", timeout=90)[:3000], flush=True)
     chrome, own = sent(uid("com.android.chrome")), sent(uid(PKG))
     check("Android counts what apps send", chrome > 0, chrome)
     check("the app has never sent anything over the network", own == 0, own)
@@ -1847,6 +1863,7 @@ def main():
     only = os.environ.get("ONLY")
     for step in [prepare, *steps, crashes]:
         if step == second[0]:
+            demand_keys()
             be("unroot")
         if not only or step.__name__ in only.split(",") or step in (prepare, crashes):
             step()

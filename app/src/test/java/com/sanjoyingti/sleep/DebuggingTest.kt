@@ -14,13 +14,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.math.BigInteger
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
+import java.security.spec.RSAPublicKeySpec
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import javax.net.ssl.KeyManagerFactory
@@ -95,6 +98,29 @@ class DebuggingTest {
         bytes.position(524 - 4)
         assertEquals(65537, bytes.int)
         assertTrue(name.isNotEmpty() && ' ' !in name)
+    }
+
+    @Test
+    fun `Google's own tool writes the same key in the same way`() {
+        // Made with "adb keygen". Its other half is thrown away.
+        val modulus = BigInteger(
+            "B7F24246874F84C4AAD5A202E82692FEA473B868DDAC13C19F916590CF1D5DCB211362AD0A2AC96179A19BEA101BDFE57FB4BEA558392D" +
+                "3DE5DD89C4A55C5239A521C632C177ED7120940FF324318FF6BB7282AA8E6652EE1ECD883CE051392DCEF9062384810A1A9AE5AB75327C" +
+                "0D5917A7894F39AD2617B89679A5FC63BAA51CF69287E123B9E48700097DBB427B3D6947EF72D005CFD38C6269DF1993BE2CB412A44311" +
+                "514F93AEAD9DD5DBF83A85C982F161063F8221C316547935118454EC813B0B96EF05397C6934929F4063F15D5DCC487A9E3F0B4CAE6DE5" +
+                "E9DA68E03AB20F9A216582B3DA90D705976AB14CC1B84CFA62A474604A5FD85A1339BE51",
+            16,
+        )
+        val line =
+            "QAAAAE+175BRvjkTWthfSmB0pGL6TLjBTLFqlwXXkNqzgmUhmg+yOuBo2unlba5MCz+eekjMXV3xY0CfkjRpfDkF75YLO4HsVIQRNXlUFsMhgj" +
+                "8GYfGCyYU6+NvVna2uk09REUOkErQsvpMZ32lijNPPBdBy70dpPXtCu30JAIfkuSPhh5L2HKW6Y/yleZa4FyatOU+JpxdZDXwydavlmhoKgYQj" +
+                "BvnOLTlR4DyIzR7uUmaOqoJyu/aPMSTzD5Qgce13wTLGIaU5UlylxInd5T0tOVilvrR/5d8bEOqboXlhySoKrWITIctdHc+QZZGfwROs3Wi4c6" +
+                "T+kiboAqLVqsSET4dGQvK3aLSRgP7zO12hhUYxo9enb99eMfW0ZHptTAV39Xr8tb7qgPqvet1Y/M8e/ScuRELioBu2zoafGd6Sazh6ZIiZNcDZ" +
+                "eURPvpowehMNnOJkaZXY6Ufvd3DBJg8L8U0eWhr843DpYhOKSfxKRCdL4NCLfdTUDDyzBDnS3hbZDQwymn4DvTiMBCHB5i6XAXUkEqGer0D2Ip" +
+                "dr9M/5dCqCux/VYsvihZB1IFZKJN5JVFrzBe4geyvdrfmWWDP4yi/c/AsfMFOoqREH/oAcbzxvdIhU2JbkbSsF3nVqX6m7fbp1Ak4u9wI7D8Za" +
+                "aMHhXZV0GWT4YNCKmaBtrUdDvcj5RHySUwEAAQA="
+        val key = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(modulus, 65537.toBigInteger()))
+        assertEquals(line, Identity.packed(key as RSAPublicKey))
     }
 
     @Test
