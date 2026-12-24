@@ -1542,6 +1542,7 @@ def update_helper():
 
 @section("Uninstalled while calls are cut")
 def uninstalled():
+    check("the SIM is Jio's again", with_jio())
     check("cut", cut(), screen_text())
     adb("uninstall", PKG)
     check("the app is gone, and the calls are still cut", not uid(PKG) and points()[1][1] == "ims.sleep-off", points())
