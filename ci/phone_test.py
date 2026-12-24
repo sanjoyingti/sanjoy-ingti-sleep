@@ -1721,6 +1721,51 @@ def update():
     without_jio()
 
 
+@section("Coming from version 1.4, stuck where that wanted Shizuku")
+def from_shizuku():
+    old = os.environ.get("OLD_APK")
+    if not old:
+        return
+    if uid(PKG):
+        adb("uninstall", PKG)
+    check("the version before installs", "Success" in install(old))
+    if "versionName=1.4" not in sh(f"dumpsys package {PKG} | grep versionName"):
+        return
+    pause(10)
+    for permission in ("READ_PHONE_STATE", "POST_NOTIFICATIONS"):
+        sh(f"pm grant {PKG} android.permission.{permission}")
+    check("Jio's access points are there", with_jio() and with_jio_points(), points())
+    sh("svc wifi enable; settings put global development_settings_enabled 1")
+    fresh_log()
+    open_app()
+    to_top()
+    tap("mode_not_reachable")
+    tap("way_calls")
+    to_top()
+    tap("switch_calls")
+    check("version 1.4 wants Shizuku", wait_for("get_helper"), screen_text())
+    sh("input keyevent HOME")
+    check("this version installs over it", "Success" in install(sys.argv[1]))
+    pause(5)
+    choose_shortcut()
+
+    open_app()
+    to_top()
+    shot("43_from_shizuku")
+    check("nobody is told that calls are cut", "Everyone can reach you" in screen_text(), screen_text())
+    tap("switch_calls")
+    if wait_for("explain_continue", timeout=5):
+        tap("explain_continue", scroll=False)
+    allow()
+    check("the app sets itself up", until_back(150) and keeper(), sh("ps -A | grep -i sanjoy"))
+    check("and the calls to Jio are cut", is_cut(90) and points()[1][1] == "ims.sleep-off", (screen_text(), points()))
+    shot("44_without_shizuku")
+    to_top()
+    tap("switch_calls")
+    check("they come back", wait_for(text="Everyone can reach you", timeout=60) and points() == JIO_POINTS, points())
+    without_jio()
+
+
 @section("Coming from version 1.0 with a divert")
 def old_divert():
     sh(f"am force-stop {PKG}")
@@ -1860,7 +1905,7 @@ def main():
     first = [first_look, cut_off, surf, new_app, choose, restart, give_back, revoke, busy, both, calls_back,
              set_up, android_page, samsung_page, not_reachable, by_hand, clean_up, permission]
     second = [self_setup, keep_internet, helper_gone, cut_restart, update_helper, stronger, talks_to_nobody, shapes,
-              takeover, old_divert, uninstalled, helped, update, pictures]
+              takeover, old_divert, uninstalled, helped, update, from_shizuku, pictures]
     steps = {"first": first, "second": second}.get(os.environ.get("PART"), first + second)
     only = os.environ.get("ONLY")
     for step in [prepare, *steps, crashes]:

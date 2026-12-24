@@ -154,7 +154,10 @@ class DebugPresser(private val phone: DebugPhone) {
             switch?.checked == false || page.wirelessLine != null -> {
                 val next = switch ?: page.wirelessLine!!
                 if (!next.enabled) return if (standsStill(GREYS_OUT_WITHIN)) End(Trouble(null, Why.GREYED_OUT, last)) else null
-                if (since > GOES_ON_WITHIN) press(if (next == switch) "switch" else "wireless", next)
+                // It does not tell whether it is on. If it was, the line for pairing would be there by now.
+                val isOnlyBar = next == switch && !next.isSwitch
+                if (isOnlyBar && (pressed == SWITCH || isUpToUser || !standsStill(SHOWS_WITHIN))) return null
+                if (since > GOES_ON_WITHIN) press(if (next == switch) SWITCH else "wireless", next)
             }
 
             !hadOptions && page.buildLine != null -> {
@@ -199,6 +202,7 @@ class DebugPresser(private val phone: DebugPhone) {
     private companion object {
         const val BUILD = "build number"
         const val LIST = "list"
+        const val SWITCH = "switch"
 
         /** So many on the build number bring the developer options. */
         const val TAPS = 7
@@ -212,6 +216,9 @@ class DebugPresser(private val phone: DebugPhone) {
         /** A press that has done nothing by then did not get through. */
         const val GOES_ON_WITHIN = 2_500L
         const val PIN_WITHIN = 30_000L
+
+        /** By then everything that belongs to wireless debugging is on its page. */
+        const val SHOWS_WITHIN = 3_000L
 
         /** A switch can also be greyed out for a moment, while it is at work. */
         const val GREYS_OUT_WITHIN = 5_000L

@@ -64,8 +64,13 @@ class DebugPage(private val pieces: List<Piece>, private val words: DebugWords, 
     val isWireless: Boolean
         get() = line(words.wireless) == null && front.any { it.isOneOf(words.wireless) }
 
-    /** The one that switches wireless debugging on, at the top of its page. */
-    val mainSwitch: Piece? get() = if (isWireless) front.filter { it.isSwitch }.minByOrNull { it.top } else null
+    /**
+     * The one that switches wireless debugging on, at the top of its page. In case a phone only shows the bar around it,
+     * that will do, but it does not tell whether it is on.
+     */
+    val mainSwitch: Piece?
+        get() = if (!isWireless) null else front.filter { it.isSwitch }.minByOrNull { it.top }
+            ?: front.firstOrNull { it.clickable && it.id.orEmpty().contains("switch") }
 
     // The way there
 
@@ -141,7 +146,7 @@ fun debugWords(context: Context): DebugWords {
         software = named("software_information", "sec_software_information_title") + english.software,
         build = named("build_number") + english.build,
         warning = named("dev_settings_warning_title") + english.warning,
-        wireless = named("enable_adb_wireless") + english.wireless,
+        wireless = named("enable_adb_wireless", "adb_wireless_settings") + english.wireless,
         pairWithCode = named("adb_pair_method_code_title") + english.pairWithCode,
     )
 }

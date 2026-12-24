@@ -33,6 +33,9 @@ private class PretendSettings(
     private val asksStrangely: Boolean = false,
     /** The PIN is asked for above the page, not on one of its own. */
     private val pinAbove: Boolean = false,
+    /** The switch at the top of a page cannot be told from the bar around it. */
+    private val hasOnlyBar: Boolean = false,
+    private var isWirelessOn: Boolean = false,
     private var wrongCodes: Int = 0,
     private val pageTakes: Long = 600,
     private val wantsFinger: Boolean = false,
@@ -49,7 +52,6 @@ private class PretendSettings(
     private var screen = 0
     private var taps = 0
     private var always = false
-    private var isWirelessOn = false
     private var userActs = user.toList().sortedBy { it.first }
 
     val hints = mutableListOf<Hint>()
@@ -159,7 +161,10 @@ private class PretendSettings(
     }
 
     private fun wireless(): List<Piece> {
-        val switch = Piece("a:id/switch_widget", null, true, isWirelessOn, true, 400, 480, row = 2, clickable = true, press = hand("switch") { switchOn() })
+        val switch = Piece(
+            if (hasOnlyBar) "a:id/sesl_switchbar_container" else "a:id/switch_widget", null, !hasOnlyBar, isWirelessOn && !hasOnlyBar,
+            true, 400, 480, row = 2, clickable = true, press = hand("switch") { if (isWirelessOn) isWirelessOn = false else switchOn() },
+        )
         val off = listOf(title(names.wireless.last()), Piece(null, "Off", false, false, true, 400, 480, row = 2), switch)
         if (!isWirelessOn) return off
         return listOf(
@@ -260,6 +265,19 @@ class DebugPresserTest {
         assertEquals(listOf(Hint.WORKING), phone.hints)
         assertFalse("build" in phone.touched)
         assertTrue("took ${phone.now()} ms", phone.now() < 20_000)
+    }
+
+    @Test
+    fun `a bar that does not tell whether it is on`() {
+        for (asks in listOf(true, false)) {
+            val phone = PretendSettings(options = true, hasOnlyBar = true, asksForNetwork = asks)
+            assertNull(phone.work().first)
+            assertEquals(1, phone.touched.count { it == "switch" })
+            assertEquals(listOf(Hint.WORKING), phone.hints)
+        }
+        val on = PretendSettings(options = true, hasOnlyBar = true, isWirelessOn = true)
+        assertNull(on.work().first)
+        assertFalse("switch" in on.touched)
     }
 
     @Test
