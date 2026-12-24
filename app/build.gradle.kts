@@ -17,7 +17,8 @@ android {
         applicationId = "com.sanjoyingti.sleep"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
+        // With -Pnext it passes for the version after this one, so updating to that can be tested.
+        versionCode = 7 + if (hasProperty("next")) 1 else 0
         versionName = "1.5"
     }
 

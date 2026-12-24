@@ -104,7 +104,7 @@ class Spake2(
         val ORDER: BigInteger = BigInteger.ONE.shiftLeft(252) + BigInteger("27742317777372353535851937790883648493")
         val D: BigInteger = (BigInteger.valueOf(-121665) * BigInteger.valueOf(121666).modInverse(P)).mod(P)
         val TWO_D: BigInteger = D.shiftLeft(1).mod(P)
-        val ROOT_OF_MINUS_ONE: BigInteger = BigInteger.TWO.modPow((P - BigInteger.ONE).shiftRight(2), P)
+        val ROOT_OF_MINUS_ONE: BigInteger = BigInteger.valueOf(2).modPow((P - BigInteger.ONE).shiftRight(2), P)
 
         val BASE = Point.decoded(hex("5866666666666666666666666666666666666666666666666666666666666666"))
         val M = Point.decoded(hex("5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e"))
