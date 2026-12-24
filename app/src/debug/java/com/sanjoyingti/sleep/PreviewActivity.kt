@@ -106,7 +106,14 @@ class PreviewActivity : ComponentActivity() {
             others = emptyList(),
             isCallerIdApp = false,
             steps = listOf(CutStep(cutting = true, done = done, underWay = working)),
-            cut = CutUi(helper, hasWifi = helper != HelperState.STOPPED, works, stronger = false, strongerFailed = false, trouble),
+            cut = CutUi(
+                helper,
+                hasWifi = helper != HelperState.STOPPED,
+                works = works,
+                stronger = false,
+                strongerFailed = false,
+                trouble = trouble,
+            ),
             callsNow = when {
                 !done || works == false -> CallsNow.RINGING
                 works == true -> CallsNow.STOPPED
